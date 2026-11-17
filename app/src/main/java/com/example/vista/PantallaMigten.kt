@@ -1,0 +1,502 @@
+package com.example.vista
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.DownloadListener
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.datos.ConstantesMigten
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PantallaMigten(controlador: ControladorPrincipal) {
+    val contexto = LocalContext.current
+    val estado by controlador.estado.collectAsStateWithLifecycle()
+    val estadoSnackbar = remember { SnackbarHostState() }
+    val alcance = rememberCoroutineScope()
+    var estaEnTope by remember { mutableStateOf(true) }
+
+    val lanzadorPermisoNotificaciones = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val concedido = ContextCompat.checkSelfPermission(
+                contexto,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!concedido) {
+                lanzadorPermisoNotificaciones.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    val mensajeErrorEnlace = stringResource(R.string.error_abrir_enlace)
+
+    val webView = remember(contexto) {
+        crearWebViewMigten(
+            contexto = contexto,
+            alCambiarProgreso = { controlador.actualizarProgreso(it) },
+            alFinalizar = { url, puedeVolver -> controlador.alFinalizarPagina(url, puedeVolver) },
+            alActualizarHistorial = { puedeVolver -> controlador.actualizarHistorial(puedeVolver) },
+            alFallarRedPrincipal = { controlador.alFallarCargaPrincipal() },
+            alAbrirEnlaceExterno = { uri ->
+                abrirEnlaceExterno(contexto, uri) {
+                    alcance.launch { estadoSnackbar.showSnackbar(mensajeErrorEnlace) }
+                }
+            },
+            alSolicitarArchivo = { callback, params ->
+                controlador.registrarSelectorArchivo(callback, params)
+            },
+            alCambiarTope = { enTope -> estaEnTope = enTope }
+        )
+    }
+
+    DisposableEffect(webView) {
+        if (estado.estadoCarga != EstadoCarga.SinConexion) {
+            webView.loadUrl(estado.urlActual)
+        }
+        onDispose {
+            webView.stopLoading()
+            webView.destroy()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        controlador.eventoRecargar.collect {
+            webView.reload()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        controlador.eventoCargarUrl.collect { url ->
+            webView.loadUrl(url)
+        }
+    }
+
+    BackHandler(enabled = estado.estadoCarga == EstadoCarga.MostrandoWeb && estado.puedeVolver) {
+        if (webView.canGoBack()) {
+            webView.goBack()
+        }
+    }
+
+    val estadoPull = rememberPullToRefreshState()
+
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(hostState = estadoSnackbar) },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { rellenoInterno ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(rellenoInterno)
+                .pullToRefresh(
+                    isRefreshing = estado.estaRecargando,
+                    state = estadoPull,
+                    enabled = estaEnTope && estado.estadoCarga == EstadoCarga.MostrandoWeb,
+                    onRefresh = { controlador.solicitarRecargaManual() }
+                )
+        ) {
+            AndroidView(
+                factory = { webView },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("webview_migten")
+            )
+
+            if (estado.estadoCarga == EstadoCarga.MostrandoWeb && estado.progresoCarga in 1..99) {
+                LinearProgressIndicator(
+                    progress = { estado.progresoCarga / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .align(Alignment.TopCenter),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.outlineVariant
+                )
+            }
+
+            PullToRefreshDefaults.Indicator(
+                state = estadoPull,
+                isRefreshing = estado.estaRecargando,
+                modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = MaterialTheme.colorScheme.surface,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            AnimatedVisibility(
+                visible = estado.estadoCarga == EstadoCarga.Cargando,
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(280))
+            ) {
+                VistaCargando()
+            }
+
+            AnimatedVisibility(
+                visible = estado.estadoCarga == EstadoCarga.SinConexion,
+                enter = fadeIn(tween(220)),
+                exit = fadeOut(tween(220))
+            ) {
+                VistaSinConexion(
+                    alReintentar = { controlador.reintentarConexion() }
+                )
+            }
+        }
+    }
+
+    val solicitudActiva = estado.solicitudArchivo
+    if (solicitudActiva != null) {
+        SelectorArchivoModal(
+            solicitud = solicitudActiva,
+            alSeleccionar = { uris -> controlador.entregarArchivos(uris) },
+            alCancelar = { controlador.entregarArchivos(null) },
+            alMostrarMensaje = { msg ->
+                alcance.launch { estadoSnackbar.showSnackbar(msg) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun VistaCargando() {
+    val transicion = rememberInfiniteTransition(label = "pulso_logo")
+    val escala by transicion.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.03f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "escala_logo"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("vista_cargando"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 360.dp)
+                .padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.logo_migten),
+                contentDescription = stringResource(R.string.desc_logo_migten),
+                modifier = Modifier
+                    .size(92.dp)
+                    .scale(escala)
+                    .clip(RoundedCornerShape(22.dp)),
+                contentScale = ContentScale.Fit
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            Text(
+                text = stringResource(R.string.cargando_titulo),
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.cargando_subtitulo),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(28.dp))
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .widthIn(max = 160.dp)
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(CircleShape),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.outline
+            )
+        }
+    }
+}
+
+@Composable
+private fun VistaSinConexion(alReintentar: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .testTag("vista_sin_conexion"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 28.dp, vertical = 36.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WifiOff,
+                        contentDescription = stringResource(R.string.desc_icono_sin_conexion),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(22.dp))
+                Text(
+                    text = stringResource(R.string.sin_conexion_titulo),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.sin_conexion_mensaje),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(28.dp))
+                Button(
+                    onClick = alReintentar,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("boton_reintentar"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
+                ) {
+                    Text(
+                        text = stringResource(R.string.boton_reintentar),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+private fun crearWebViewMigten(
+    contexto: Context,
+    alCambiarProgreso: (Int) -> Unit,
+    alFinalizar: (String?, Boolean) -> Unit,
+    alActualizarHistorial: (Boolean) -> Unit,
+    alFallarRedPrincipal: () -> Unit,
+    alAbrirEnlaceExterno: (Uri) -> Unit,
+    alSolicitarArchivo: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Unit,
+    alCambiarTope: (Boolean) -> Unit
+): WebView {
+    return WebView(contexto).apply {
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            allowContentAccess = true
+            allowFileAccess = false
+            javaScriptCanOpenWindowsAutomatically = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        }
+
+        val gestorCookies = CookieManager.getInstance()
+        gestorCookies.setAcceptCookie(true)
+        gestorCookies.setAcceptThirdPartyCookies(this, true)
+
+        setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            alCambiarTope(scrollY == 0)
+        }
+
+        setDownloadListener(DownloadListener { url, _, _, _, _ ->
+            if (!url.isNullOrBlank()) {
+                alAbrirEnlaceExterno(Uri.parse(url))
+            }
+        })
+
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val uri = request?.url ?: return false
+                val urlTexto = uri.toString()
+                if (ConstantesMigten.esUrlMigten(urlTexto)) {
+                    return false
+                }
+                alAbrirEnlaceExterno(uri)
+                return true
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                alActualizarHistorial(view?.canGoBack() == true)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                alFinalizar(url, view?.canGoBack() == true)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    val codigo = error?.errorCode
+                    if (codigo != ERROR_UNSUPPORTED_SCHEME) {
+                        alFallarRedPrincipal()
+                    }
+                }
+            }
+        }
+
+        webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                super.onProgressChanged(view, newProgress)
+                alCambiarProgreso(newProgress)
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                if (filePathCallback == null) return false
+                alSolicitarArchivo(filePathCallback, fileChooserParams)
+                return true
+            }
+        }
+    }
+}
+
+private fun abrirEnlaceExterno(
+    contexto: Context,
+    uri: Uri,
+    alFallar: () -> Unit
+) {
+    runCatching {
+        val intento = Intent(Intent.ACTION_VIEW, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        contexto.startActivity(intento)
+    }.onFailure {
+        alFallar()
+    }
+}

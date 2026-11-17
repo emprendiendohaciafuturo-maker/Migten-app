@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Migten</string>
+    <string name="desc_logo_migten">Logotipo de Migten</string>
+    <string name="desc_icono_sin_conexion">Sin conexión a internet</string>
+    <string name="cargando_titulo">Migten</string>
+    <string name="cargando_subtitulo">Preparando tu espacio</string>
+    <string name="sin_conexion_titulo">Sin conexión a internet</string>
+    <string name="sin_conexion_mensaje">Verifica tu red Wi-Fi o datos móviles e intenta cargar Migten nuevamente.</string>
+    <string name="boton_reintentar">Reintentar</string>
+    <string name="canal_notificaciones_nombre">Notificaciones de Migten</string>
+    <string name="canal_notificaciones_descripcion">Avisos de notificaciones sin leer en tu cuenta de Migten.</string>
+    <string name="notificacion_titulo">Migten</string>
+    <string name="notificacion_texto_singular">Tienes 1 notificación sin leer</string>
+    <string name="notificacion_texto_plural">Tienes %1$d notificaciones sin leer</string>
+    <string name="selector_titulo">Subir archivo o imagen</string>
+    <string name="selector_subtitulo">Elige cómo deseas adjuntar tu contenido</string>
+    <string name="opcion_tomar_foto">Tomar foto con cámara</string>
+    <string name="opcion_tomar_foto_desc">Captura una imagen al instante</string>
+    <string name="opcion_elegir_imagen">Elegir imagen de la galería</string>
+    <string name="opcion_elegir_imagen_desc">Selecciona una foto guardada</string>
+    <string name="opcion_elegir_archivo">Elegir archivo del dispositivo</string>
+    <string name="opcion_elegir_archivo_desc">Documentos o cualquier formato permitido</string>
+    <string name="permiso_camara_denegado">Se requiere permiso de cámara para tomar fotografías.</string>
+    <string name="error_preparar_camara">No fue posible preparar la cámara en este dispositivo.</string>
+    <string name="error_abrir_enlace">No se encontró una aplicación para abrir este enlace.</string>
+</resources>

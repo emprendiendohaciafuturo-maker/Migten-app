@@ -1,0 +1,6 @@
+{
+  "name": "Migten",
+  "description": "Cliente WebView para migten.com con pantalla de carga, detección sin conexión, apertura predeterminada de enlaces, subida multimedia y notificaciones.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
