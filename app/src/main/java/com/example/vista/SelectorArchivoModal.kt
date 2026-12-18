@@ -25,10 +25,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -49,6 +54,11 @@ import androidx.core.content.FileProvider
 import com.example.R
 import java.io.File
 
+private enum class AccionCamaraPendiente {
+    FOTO,
+    VIDEO
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SelectorArchivoModal(
@@ -59,25 +69,40 @@ fun SelectorArchivoModal(
 ) {
     val contexto = LocalContext.current
     val estadoHoja = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var uriFotoTemporal by remember { mutableStateOf<Uri?>(null) }
+    var uriCapturaTemporal by remember { mutableStateOf<Uri?>(null) }
+    var accionPendiente by remember { mutableStateOf<AccionCamaraPendiente?>(null) }
 
     val textoPermisoDenegado = stringResource(R.string.permiso_camara_denegado)
     val textoErrorCamara = stringResource(R.string.error_preparar_camara)
 
-    val lanzadorCamara = rememberLauncherForActivityResult(
+    val lanzadorFotoCamara = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { exito ->
-        val uri = uriFotoTemporal
+        val uri = uriCapturaTemporal
         if (exito && uri != null) {
             alSeleccionar(arrayOf(uri))
         }
     }
 
-    val iniciarCamara = {
-        val uriNueva = crearUriFotoTemporal(contexto)
+    val lanzadorVideoCamara = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo()
+    ) { exito ->
+        val uri = uriCapturaTemporal
+        if (exito && uri != null) {
+            alSeleccionar(arrayOf(uri))
+        }
+    }
+
+    val ejecutarCamara = { accion: AccionCamaraPendiente ->
+        val esVideo = accion == AccionCamaraPendiente.VIDEO
+        val uriNueva = crearUriCapturaTemporal(contexto, esVideo = esVideo)
         if (uriNueva != null) {
-            uriFotoTemporal = uriNueva
-            lanzadorCamara.launch(uriNueva)
+            uriCapturaTemporal = uriNueva
+            if (esVideo) {
+                lanzadorVideoCamara.launch(uriNueva)
+            } else {
+                lanzadorFotoCamara.launch(uriNueva)
+            }
         } else {
             alMostrarMensaje(textoErrorCamara)
         }
@@ -86,14 +111,29 @@ fun SelectorArchivoModal(
     val lanzadorPermisoCamara = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { concedido ->
-        if (concedido) {
-            iniciarCamara()
-        } else {
+        val accion = accionPendiente
+        accionPendiente = null
+        if (concedido && accion != null) {
+            ejecutarCamara(accion)
+        } else if (!concedido) {
             alMostrarMensaje(textoPermisoDenegado)
         }
     }
 
-    val lanzadorFotoUnica = rememberLauncherForActivityResult(
+    val solicitarCamaraConPermiso = { accion: AccionCamaraPendiente ->
+        val tienePermiso = ContextCompat.checkSelfPermission(
+            contexto,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (tienePermiso) {
+            ejecutarCamara(accion)
+        } else {
+            accionPendiente = accion
+            lanzadorPermisoCamara.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    val lanzadorMediaUnico = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
@@ -101,7 +141,7 @@ fun SelectorArchivoModal(
         }
     }
 
-    val lanzadorFotoMultiple = rememberLauncherForActivityResult(
+    val lanzadorMediaMultiple = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
         if (uris.isNotEmpty()) {
@@ -131,7 +171,18 @@ fun SelectorArchivoModal(
                 tipo.equals(".jpg", ignoreCase = true) ||
                 tipo.equals(".jpeg", ignoreCase = true) ||
                 tipo.equals(".png", ignoreCase = true) ||
-                tipo.equals(".webp", ignoreCase = true)
+                tipo.equals(".webp", ignoreCase = true) ||
+                tipo.equals(".gif", ignoreCase = true)
+        }
+    }
+
+    val aceptaVideos = remember(solicitud.tiposAceptados) {
+        solicitud.tiposAceptados.isEmpty() || solicitud.tiposAceptados.any { tipo ->
+            tipo == "*/*" || tipo.startsWith("video") ||
+                tipo.equals(".mp4", ignoreCase = true) ||
+                tipo.equals(".mov", ignoreCase = true) ||
+                tipo.equals(".webm", ignoreCase = true) ||
+                tipo.equals(".mkv", ignoreCase = true)
         }
     }
 
@@ -171,32 +222,48 @@ fun SelectorArchivoModal(
                     titulo = stringResource(R.string.opcion_tomar_foto),
                     descripcion = stringResource(R.string.opcion_tomar_foto_desc),
                     etiquetaPrueba = "opcion_tomar_foto",
-                    alPulsar = {
-                        val tienePermiso = ContextCompat.checkSelfPermission(
-                            contexto,
-                            Manifest.permission.CAMERA
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (tienePermiso) {
-                            iniciarCamara()
-                        } else {
-                            lanzadorPermisoCamara.launch(Manifest.permission.CAMERA)
-                        }
-                    }
+                    alPulsar = { solicitarCamaraConPermiso(AccionCamaraPendiente.FOTO) }
                 )
+            }
+
+            if (aceptaVideos) {
+                OpcionSelectorModal(
+                    icono = Icons.Outlined.Videocam,
+                    titulo = stringResource(R.string.opcion_grabar_video),
+                    descripcion = stringResource(R.string.opcion_grabar_video_desc),
+                    etiquetaPrueba = "opcion_grabar_video",
+                    alPulsar = { solicitarCamaraConPermiso(AccionCamaraPendiente.VIDEO) }
+                )
+            }
+
+            if (aceptaImagenes || aceptaVideos) {
+                val tipoVisual = when {
+                    aceptaImagenes && aceptaVideos -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                    aceptaVideos -> ActivityResultContracts.PickVisualMedia.VideoOnly
+                    else -> ActivityResultContracts.PickVisualMedia.ImageOnly
+                }
+                val tituloGaleria = when {
+                    aceptaImagenes && aceptaVideos -> stringResource(R.string.opcion_elegir_galeria_media)
+                    aceptaVideos -> stringResource(R.string.opcion_elegir_video)
+                    else -> stringResource(R.string.opcion_elegir_imagen)
+                }
+                val descGaleria = when {
+                    aceptaImagenes && aceptaVideos -> stringResource(R.string.opcion_elegir_galeria_media_desc)
+                    aceptaVideos -> stringResource(R.string.opcion_elegir_video_desc)
+                    else -> stringResource(R.string.opcion_elegir_imagen_desc)
+                }
 
                 OpcionSelectorModal(
                     icono = Icons.Outlined.PhotoLibrary,
-                    titulo = stringResource(R.string.opcion_elegir_imagen),
-                    descripcion = stringResource(R.string.opcion_elegir_imagen_desc),
+                    titulo = tituloGaleria,
+                    descripcion = descGaleria,
                     etiquetaPrueba = "opcion_elegir_imagen",
                     alPulsar = {
-                        val peticion = PickVisualMediaRequest(
-                            ActivityResultContracts.PickVisualMedia.ImageOnly
-                        )
+                        val peticion = PickVisualMediaRequest(tipoVisual)
                         if (solicitud.permiteMultiples) {
-                            lanzadorFotoMultiple.launch(peticion)
+                            lanzadorMediaMultiple.launch(peticion)
                         } else {
-                            lanzadorFotoUnica.launch(peticion)
+                            lanzadorMediaUnico.launch(peticion)
                         }
                     }
                 )
@@ -217,6 +284,58 @@ fun SelectorArchivoModal(
             )
         }
     }
+}
+
+@Composable
+fun DialogoElegirEdicionImagen(
+    alEditar: () -> Unit,
+    alSubirTalCual: () -> Unit,
+    alCancelar: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = alCancelar,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = {
+            Text(
+                text = stringResource(R.string.elegir_edicion_titulo),
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(R.string.elegir_edicion_mensaje),
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = alEditar,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier.testTag("boton_editar_imagen")
+            ) {
+                Text(stringResource(R.string.boton_editar_imagen))
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = alSubirTalCual,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.testTag("boton_subir_tal_cual")
+            ) {
+                Text(
+                    text = stringResource(R.string.boton_subir_tal_cual),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    )
 }
 
 @Composable
@@ -265,10 +384,14 @@ private fun OpcionSelectorModal(
     }
 }
 
-private fun crearUriFotoTemporal(contexto: Context): Uri? {
+private fun crearUriCapturaTemporal(contexto: Context, esVideo: Boolean): Uri? {
     return runCatching {
         val carpeta = File(contexto.cacheDir, "fotos_camara").apply { mkdirs() }
-        val archivo = File.createTempFile("captura_", ".jpg", carpeta)
+        val archivo = File.createTempFile(
+            if (esVideo) "video_" else "captura_",
+            if (esVideo) ".mp4" else ".jpg",
+            carpeta
+        )
         FileProvider.getUriForFile(
             contexto,
             "${contexto.packageName}.proveedor_archivos",

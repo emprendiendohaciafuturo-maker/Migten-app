@@ -11,6 +11,7 @@ import android.os.Build
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
+import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -51,6 +52,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,7 +91,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.datos.ConstantesMigten
+import com.example.datos.InfoActualizacion
+import com.example.datos.UtilidadMultimedia
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,7 +107,11 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
 
     val lanzadorPermisoNotificaciones = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { }
+    ) { concedido ->
+        if (concedido) {
+            controlador.alConcederPermisoNotificaciones()
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -117,6 +126,13 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
     }
 
     val mensajeErrorEnlace = stringResource(R.string.error_abrir_enlace)
+    val mensajeDescargaIniciada = stringResource(R.string.descarga_iniciada)
+    val mensajeDescargaCompletada = stringResource(R.string.descarga_completada)
+    val mensajeDescargaError = stringResource(R.string.descarga_error)
+
+    val mostrarMensaje: (String) -> Unit = { texto ->
+        alcance.launch { estadoSnackbar.showSnackbar(texto) }
+    }
 
     val webView = remember(contexto) {
         crearWebViewMigten(
@@ -127,13 +143,17 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
             alFallarRedPrincipal = { controlador.alFallarCargaPrincipal() },
             alAbrirEnlaceExterno = { uri ->
                 abrirEnlaceExterno(contexto, uri) {
-                    alcance.launch { estadoSnackbar.showSnackbar(mensajeErrorEnlace) }
+                    mostrarMensaje(mensajeErrorEnlace)
                 }
             },
             alSolicitarArchivo = { callback, params ->
                 controlador.registrarSelectorArchivo(callback, params)
             },
-            alCambiarTope = { enTope -> estaEnTope = enTope }
+            alCambiarTope = { enTope -> estaEnTope = enTope },
+            alMostrarMensaje = mostrarMensaje,
+            mensajeDescargaIniciada = mensajeDescargaIniciada,
+            mensajeDescargaCompletada = mensajeDescargaCompletada,
+            mensajeDescargaError = mensajeDescargaError
         )
     }
 
@@ -159,7 +179,10 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
         }
     }
 
-    BackHandler(enabled = estado.estadoCarga == EstadoCarga.MostrandoWeb && estado.puedeVolver) {
+    val editorVisible = estado.imagenEnEdicion != null
+    BackHandler(
+        enabled = !editorVisible && estado.estadoCarga == EstadoCarga.MostrandoWeb && estado.puedeVolver
+    ) {
         if (webView.canGoBack()) {
             webView.goBack()
         }
@@ -182,7 +205,7 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
                 .pullToRefresh(
                     isRefreshing = estado.estaRecargando,
                     state = estadoPull,
-                    enabled = estaEnTope && estado.estadoCarga == EstadoCarga.MostrandoWeb,
+                    enabled = estaEnTope && estado.estadoCarga == EstadoCarga.MostrandoWeb && !editorVisible,
                     onRefresh = { controlador.solicitarRecargaManual() }
                 )
         ) {
@@ -237,13 +260,80 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
     if (solicitudActiva != null) {
         SelectorArchivoModal(
             solicitud = solicitudActiva,
-            alSeleccionar = { uris -> controlador.entregarArchivos(uris) },
-            alCancelar = { controlador.entregarArchivos(null) },
-            alMostrarMensaje = { msg ->
-                alcance.launch { estadoSnackbar.showSnackbar(msg) }
-            }
+            alSeleccionar = { uris -> controlador.procesarArchivosSeleccionados(uris) },
+            alCancelar = { controlador.cancelarFlujoArchivo() },
+            alMostrarMensaje = mostrarMensaje
         )
     }
+
+    if (estado.imagenPendienteElegirEdicion != null) {
+        DialogoElegirEdicionImagen(
+            alEditar = { controlador.abrirEditorImagen() },
+            alSubirTalCual = { controlador.subirImagenSinEditar() },
+            alCancelar = { controlador.cancelarFlujoArchivo() }
+        )
+    }
+
+    val uriEditando = estado.imagenEnEdicion
+    if (uriEditando != null) {
+        EditorImagenPantalla(
+            uriImagen = uriEditando,
+            alConfirmar = { uriEditada -> controlador.entregarImagenEditada(uriEditada) },
+            alCancelar = { controlador.cancelarFlujoArchivo() },
+            alMostrarError = mostrarMensaje
+        )
+    }
+
+    val infoActualizacion = estado.actualizacionDisponible
+    if (infoActualizacion != null) {
+        DialogoActualizacionDisponible(
+            info = infoActualizacion,
+            alCerrar = { controlador.descartarAvisoActualizacion() }
+        )
+    }
+}
+
+@Composable
+private fun DialogoActualizacionDisponible(
+    info: InfoActualizacion,
+    alCerrar: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = alCerrar,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = {
+            Text(
+                text = stringResource(R.string.actualizacion_titulo),
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(
+                    R.string.actualizacion_mensaje,
+                    info.versionNueva,
+                    info.fechaLanzamiento,
+                    info.versionActual
+                ),
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = alCerrar,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier.testTag("boton_actualizacion_entendido")
+            ) {
+                Text(stringResource(R.string.actualizacion_boton_entendido))
+            }
+        }
+    )
 }
 
 @Composable
@@ -392,7 +482,11 @@ private fun crearWebViewMigten(
     alFallarRedPrincipal: () -> Unit,
     alAbrirEnlaceExterno: (Uri) -> Unit,
     alSolicitarArchivo: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Unit,
-    alCambiarTope: (Boolean) -> Unit
+    alCambiarTope: (Boolean) -> Unit,
+    alMostrarMensaje: (String) -> Unit,
+    mensajeDescargaIniciada: String,
+    mensajeDescargaCompletada: String,
+    mensajeDescargaError: String
 ): WebView {
     return WebView(contexto).apply {
         layoutParams = ViewGroup.LayoutParams(
@@ -418,13 +512,55 @@ private fun crearWebViewMigten(
         gestorCookies.setAcceptCookie(true)
         gestorCookies.setAcceptThirdPartyCookies(this, true)
 
+        addJavascriptInterface(
+            PuenteWebMigten(
+                contexto = contexto,
+                webView = this,
+                alMostrarMensaje = alMostrarMensaje
+            ),
+            PuenteWebMigten.NOMBRE_INTERFAZ
+        )
+
         setOnScrollChangeListener { _, _, scrollY, _, _ ->
             alCambiarTope(scrollY == 0)
         }
 
-        setDownloadListener(DownloadListener { url, _, _, _, _ ->
-            if (!url.isNullOrBlank()) {
-                alAbrirEnlaceExterno(Uri.parse(url))
+        setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            if (url.isNullOrBlank()) return@DownloadListener
+            when {
+                url.startsWith("http://", ignoreCase = true) ||
+                    url.startsWith("https://", ignoreCase = true) -> {
+                    val iniciada = UtilidadMultimedia.iniciarDescargaHttp(
+                        contexto = contexto,
+                        url = url,
+                        userAgent = userAgent ?: settings.userAgentString,
+                        contentDisposition = contentDisposition,
+                        mimeType = mimeType
+                    )
+                    alMostrarMensaje(if (iniciada) mensajeDescargaIniciada else mensajeDescargaError)
+                }
+                url.startsWith("data:", ignoreCase = true) -> {
+                    val mimeExtraido = url.substringAfter("data:", "").substringBefore(";").ifBlank { mimeType }
+                    val nombre = URLUtil.guessFileName(url, contentDisposition, mimeExtraido)
+                    val ok = UtilidadMultimedia.guardarBase64EnDescargas(
+                        contexto = contexto,
+                        base64Crudo = url,
+                        mimeType = mimeExtraido,
+                        nombreSugerido = nombre
+                    )
+                    alMostrarMensaje(if (ok) mensajeDescargaCompletada else mensajeDescargaError)
+                }
+                url.startsWith("blob:", ignoreCase = true) -> {
+                    val nombre = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                    val urlJs = JSONObject.quote(url)
+                    val nombreJs = JSONObject.quote(nombre)
+                    val mimeJs = JSONObject.quote(mimeType.orEmpty())
+                    evaluateJavascript(
+                        "if (window.__migtenDescargarBlob) { window.__migtenDescargarBlob($urlJs, $nombreJs, $mimeJs); }",
+                        null
+                    )
+                }
+                else -> alAbrirEnlaceExterno(Uri.parse(url))
             }
         })
 
@@ -445,10 +581,16 @@ private fun crearWebViewMigten(
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 alActualizarHistorial(view?.canGoBack() == true)
+                if (ConstantesMigten.esUrlMigten(url)) {
+                    view?.evaluateJavascript(PuenteWebMigten.SCRIPT_INYECTOR, null)
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                if (ConstantesMigten.esUrlMigten(url)) {
+                    view?.evaluateJavascript(PuenteWebMigten.SCRIPT_INYECTOR, null)
+                }
                 alFinalizar(url, view?.canGoBack() == true)
             }
 

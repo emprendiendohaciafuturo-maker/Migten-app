@@ -22,7 +22,12 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 sealed interface ResultadoNotificaciones {
-    data class Exito(val estado: String, val cantidad: Int) : ResultadoNotificaciones
+    data class Exito(
+        val estado: String,
+        val textoCantidad: String,
+        val esCero: Boolean
+    ) : ResultadoNotificaciones
+
     data object SinSesion : ResultadoNotificaciones
     data object Error : ResultadoNotificaciones
 }
@@ -30,49 +35,113 @@ sealed interface ResultadoNotificaciones {
 object RepositorioNotificaciones {
     private val clienteHttp: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 
-    fun obtenerCookiesConSesion(): String? {
-        val gestorCookies = runCatching { CookieManager.getInstance() }.getOrNull() ?: return null
-        val cookies = gestorCookies.getCookie(ConstantesMigten.URL_PRINCIPAL) ?: return null
-        val tieneSesion = cookies.split(";")
+    fun leerCookiesDeWebView(): String? {
+        val gestor = runCatching { CookieManager.getInstance() }.getOrNull() ?: return null
+        val candidatos = listOf(
+            gestor.getCookie(ConstantesMigten.URL_PRINCIPAL),
+            gestor.getCookie(ConstantesMigten.URL_SIN_WWW),
+            gestor.getCookie(ConstantesMigten.URL_NOTIFICACIONES)
+        ).filterNotNull()
+
+        for (cadena in candidatos) {
+            if (contieneCookieSesion(cadena)) {
+                return cadena
+            }
+        }
+        return null
+    }
+
+    fun contieneCookieSesion(cadenaCookies: String?): Boolean {
+        if (cadenaCookies.isNullOrBlank()) return false
+        return cadenaCookies.split(";")
             .map { it.trim() }
             .any { par ->
                 par.startsWith("${ConstantesMigten.NOMBRE_COOKIE_SESION}=") &&
                     par.substringAfter("=").isNotBlank()
             }
-        return if (tieneSesion) cookies else null
     }
 
-    suspend fun consultarSinLeer(): ResultadoNotificaciones = withContext(Dispatchers.IO) {
-        val cookies = obtenerCookiesConSesion() ?: return@withContext ResultadoNotificaciones.SinSesion
+    suspend fun sincronizarSesionDesdeWebView(contexto: Context) {
+        val cookiesWebView = leerCookiesDeWebView()
+        if (cookiesWebView != null) {
+            AlmacenPreferencias.guardarCookiesRespaldo(contexto, cookiesWebView)
+        }
+    }
 
-        val peticion = Request.Builder()
-            .url(ConstantesMigten.URL_NOTIFICACIONES)
-            .header("Cookie", cookies)
-            .header("Accept", "application/json")
-            .get()
-            .build()
+    suspend fun obtenerCookiesConSesion(contexto: Context): String? {
+        val cookiesWebView = leerCookiesDeWebView()
+        if (cookiesWebView != null) {
+            AlmacenPreferencias.guardarCookiesRespaldo(contexto, cookiesWebView)
+            return cookiesWebView
+        }
+        val respaldo = AlmacenPreferencias.obtenerCookiesRespaldo(contexto)
+        return if (contieneCookieSesion(respaldo)) respaldo else null
+    }
 
-        runCatching {
-            clienteHttp.newCall(peticion).execute().use { respuesta ->
-                if (!respuesta.isSuccessful) {
-                    return@withContext ResultadoNotificaciones.Error
+    suspend fun consultarSinLeer(contexto: Context): ResultadoNotificaciones =
+        withContext(Dispatchers.IO) {
+            val cookies = obtenerCookiesConSesion(contexto)
+                ?: return@withContext ResultadoNotificaciones.SinSesion
+
+            val peticion = Request.Builder()
+                .url(ConstantesMigten.URL_NOTIFICACIONES)
+                .header("Cookie", cookies)
+                .header("Accept", "application/json, text/plain, */*")
+                .header("User-Agent", ConstantesMigten.USER_AGENT_ESTANDAR)
+                .header("Referer", ConstantesMigten.URL_PRINCIPAL)
+                .header("X-Requested-With", "XMLHttpRequest")
+                .get()
+                .build()
+
+            runCatching {
+                clienteHttp.newCall(peticion).execute().use { respuesta ->
+                    if (respuesta.code in 300..399) {
+                        return@withContext ResultadoNotificaciones.SinSesion
+                    }
+                    if (!respuesta.isSuccessful) {
+                        return@withContext ResultadoNotificaciones.Error
+                    }
+                    val cuerpo = respuesta.body?.string()?.trim().orEmpty()
+                    if (cuerpo.isEmpty() || !cuerpo.startsWith("{")) {
+                        return@withContext ResultadoNotificaciones.Error
+                    }
+                    val json = JSONObject(cuerpo)
+                    val estado = json.optString("estado", "error").trim()
+                    val valorBruto = json.opt("notificaciones")
+                    val textoNormalizado = normalizarCantidad(valorBruto)
+                    val esCero = textoNormalizado == "0"
+                    ResultadoNotificaciones.Exito(
+                        estado = estado,
+                        textoCantidad = textoNormalizado,
+                        esCero = esCero
+                    )
                 }
-                val cuerpo = respuesta.body?.string()?.trim().orEmpty()
-                if (cuerpo.isEmpty()) {
-                    return@withContext ResultadoNotificaciones.Error
-                }
-                val json = JSONObject(cuerpo)
-                val estado = json.optString("estado", "error")
-                val cantidad = json.optInt("notificaciones", 0).coerceAtLeast(0)
-                ResultadoNotificaciones.Exito(estado = estado, cantidad = cantidad)
+            }.getOrElse {
+                ResultadoNotificaciones.Error
             }
-        }.getOrElse {
-            ResultadoNotificaciones.Error
+        }
+
+    internal fun normalizarCantidad(valorBruto: Any?): String {
+        return when (valorBruto) {
+            null, JSONObject.NULL -> "0"
+            is Number -> valorBruto.toInt().coerceAtLeast(0).toString()
+            is String -> {
+                val limpio = valorBruto.trim()
+                if (limpio.isEmpty()) {
+                    "0"
+                } else {
+                    val entero = limpio.toIntOrNull()
+                    if (entero != null) entero.coerceAtLeast(0).toString() else limpio
+                }
+            }
+            else -> "0"
         }
     }
 }
@@ -95,35 +164,41 @@ object GestorNotificacionesSistema {
         }
     }
 
+    fun tienePermisoNotificaciones(contexto: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            contexto,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     suspend fun procesarYNotificar(contexto: Context, resultado: ResultadoNotificaciones) {
         if (resultado !is ResultadoNotificaciones.Exito) return
         if (!resultado.estado.equals("bien", ignoreCase = true)) return
 
         val ultimoConteo = AlmacenPreferencias.obtenerUltimoConteo(contexto)
-        val cantidad = resultado.cantidad
 
-        if (cantidad == 0) {
-            if (ultimoConteo != 0) {
-                AlmacenPreferencias.guardarUltimoConteo(contexto, 0)
+        if (resultado.esCero) {
+            if (ultimoConteo != "0") {
+                AlmacenPreferencias.guardarUltimoConteo(contexto, "0")
             }
             NotificationManagerCompat.from(contexto).cancel(ConstantesMigten.NOTIFICACION_ID)
             return
         }
 
-        if (cantidad == ultimoConteo) return
+        if (resultado.textoCantidad == ultimoConteo) return
 
-        AlmacenPreferencias.guardarUltimoConteo(contexto, cantidad)
-        mostrarNotificacion(contexto, cantidad)
+        // Verificar permiso antes de guardar el conteo para no perder la primera alerta
+        if (!tienePermisoNotificaciones(contexto)) return
+
+        val mostrada = mostrarNotificacion(contexto, resultado.textoCantidad)
+        if (mostrada) {
+            AlmacenPreferencias.guardarUltimoConteo(contexto, resultado.textoCantidad)
+        }
     }
 
-    private fun mostrarNotificacion(contexto: Context, cantidad: Int) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val permiso = ContextCompat.checkSelfPermission(
-                contexto,
-                Manifest.permission.POST_NOTIFICATIONS
-            )
-            if (permiso != PackageManager.PERMISSION_GRANTED) return
-        }
+    private fun mostrarNotificacion(contexto: Context, textoCantidad: String): Boolean {
+        if (!tienePermisoNotificaciones(contexto)) return false
 
         crearCanal(contexto)
 
@@ -138,10 +213,10 @@ object GestorNotificacionesSistema {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val texto = if (cantidad == 1) {
+        val texto = if (textoCantidad == "1") {
             contexto.getString(R.string.notificacion_texto_singular)
         } else {
-            contexto.getString(R.string.notificacion_texto_plural, cantidad)
+            contexto.getString(R.string.notificacion_texto_plural, textoCantidad)
         }
 
         val notificacion = NotificationCompat.Builder(contexto, ConstantesMigten.CANAL_NOTIFICACIONES_ID)
@@ -153,7 +228,10 @@ object GestorNotificacionesSistema {
             .setContentIntent(pendiente)
             .build()
 
-        NotificationManagerCompat.from(contexto)
-            .notify(ConstantesMigten.NOTIFICACION_ID, notificacion)
+        return runCatching {
+            NotificationManagerCompat.from(contexto)
+                .notify(ConstantesMigten.NOTIFICACION_ID, notificacion)
+            true
+        }.getOrDefault(false)
     }
 }

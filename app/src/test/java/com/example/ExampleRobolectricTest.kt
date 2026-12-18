@@ -1,10 +1,16 @@
 package com.example
 
 import android.content.Context
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.example.datos.ConstantesMigten
+import com.example.datos.RepositorioActualizacion
+import com.example.datos.RepositorioNotificaciones
+import com.example.datos.UtilidadMultimedia
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,5 +43,54 @@ class ExampleRobolectricTest {
             ConstantesMigten.URL_PRINCIPAL,
             ConstantesMigten.normalizarUrlMigten("https://externo.com")
         )
+    }
+
+    @Test
+    fun normalizaCantidadNotificacionesIncluyendoNueveMas() {
+        assertEquals("0", RepositorioNotificaciones.normalizarCantidad(0))
+        assertEquals("4", RepositorioNotificaciones.normalizarCantidad(4))
+        assertEquals("9+", RepositorioNotificaciones.normalizarCantidad("9+"))
+        assertEquals("12", RepositorioNotificaciones.normalizarCantidad(" 12 "))
+        assertEquals("0", RepositorioNotificaciones.normalizarCantidad(null))
+    }
+
+    @Test
+    fun analizaRespuestaActualizacionCorrectamente() {
+        val jsonConCambio = """
+            {"estado":"bien","aplicacion":{"actualizacion":"si","version":"1.1a","fecha":"2026/12/18"}}
+        """.trimIndent()
+        val info = RepositorioActualizacion.analizarRespuestaActualizacion(jsonConCambio, "1.0")
+        assertNotNull(info)
+        assertEquals("1.1a", info?.versionNueva)
+        assertEquals("2026/12/18", info?.fechaLanzamiento)
+
+        val mismaVersion = RepositorioActualizacion.analizarRespuestaActualizacion(jsonConCambio, "1.1a")
+        assertNull(mismaVersion)
+
+        val jsonSinActualizacion = """
+            {"estado":"bien","aplicacion":{"actualizacion":"no","version":"1.1a","fecha":"2026/12/18"}}
+        """.trimIndent()
+        assertNull(RepositorioActualizacion.analizarRespuestaActualizacion(jsonSinActualizacion, "1.0"))
+
+        val jsonError = """
+            {"estado":"error","aplicacion":{"actualizacion":"si","version":"1.1a","fecha":"2026/12/18"}}
+        """.trimIndent()
+        assertNull(RepositorioActualizacion.analizarRespuestaActualizacion(jsonError, "1.0"))
+    }
+
+    @Test
+    fun distingueGifVideoEImagenEditable() {
+        val contexto = ApplicationProvider.getApplicationContext<Context>()
+        val gifUri = Uri.parse("file:///tmp/animacion.gif")
+        val videoUri = Uri.parse("file:///tmp/clip.mp4")
+        val fotoUri = Uri.parse("file:///tmp/foto.jpg")
+
+        assertTrue(UtilidadMultimedia.esGif(contexto, gifUri))
+        assertFalse(UtilidadMultimedia.esImagenEditable(contexto, gifUri))
+
+        assertTrue(UtilidadMultimedia.esVideo(contexto, videoUri))
+        assertFalse(UtilidadMultimedia.esImagenEditable(contexto, videoUri))
+
+        assertTrue(UtilidadMultimedia.esImagenEditable(contexto, fotoUri))
     }
 }

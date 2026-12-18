@@ -20,7 +20,7 @@ class TrabajadorNotificaciones(
 ) : CoroutineWorker(contexto, parametros) {
 
     override suspend fun doWork(): Result {
-        val resultado = RepositorioNotificaciones.consultarSinLeer()
+        val resultado = RepositorioNotificaciones.consultarSinLeer(applicationContext)
         if (resultado is ResultadoNotificaciones.Exito) {
             GestorNotificacionesSistema.procesarYNotificar(applicationContext, resultado)
         }
@@ -42,7 +42,7 @@ class TrabajadorNotificaciones(
 
             WorkManager.getInstance(contexto).enqueueUniquePeriodicWork(
                 ConstantesMigten.NOMBRE_TRABAJO_PERIODICO,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 peticion
             )
         }

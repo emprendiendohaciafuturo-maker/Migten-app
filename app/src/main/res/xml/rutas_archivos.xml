@@ -3,4 +3,7 @@
     <cache-path
         name="fotos_camara"
         path="fotos_camara/" />
+    <cache-path
+        name="compartidos"
+        path="compartidos/" />
 </paths>

@@ -2,7 +2,7 @@ package com.example.datos
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -10,17 +10,35 @@ import kotlinx.coroutines.flow.map
 private val Context.almacenDatos by preferencesDataStore(name = "preferencias_migten")
 
 object AlmacenPreferencias {
-    private val CLAVE_ULTIMO_CONTEO = intPreferencesKey("ultimo_conteo_notificaciones")
+    private val CLAVE_ULTIMO_CONTEO_TEXTO = stringPreferencesKey("ultimo_conteo_notificaciones_texto")
+    private val CLAVE_COOKIES_RESPALDO = stringPreferencesKey("cookies_sesion_migten_respaldo")
 
-    suspend fun obtenerUltimoConteo(contexto: Context): Int {
+    suspend fun obtenerUltimoConteo(contexto: Context): String {
         return contexto.almacenDatos.data
-            .map { prefs -> prefs[CLAVE_ULTIMO_CONTEO] ?: 0 }
+            .map { prefs -> prefs[CLAVE_ULTIMO_CONTEO_TEXTO] ?: "0" }
             .first()
     }
 
-    suspend fun guardarUltimoConteo(contexto: Context, cantidad: Int) {
+    suspend fun guardarUltimoConteo(contexto: Context, valor: String) {
+        val limpio = valor.trim().ifEmpty { "0" }
         contexto.almacenDatos.edit { prefs ->
-            prefs[CLAVE_ULTIMO_CONTEO] = cantidad.coerceAtLeast(0)
+            prefs[CLAVE_ULTIMO_CONTEO_TEXTO] = limpio
+        }
+    }
+
+    suspend fun obtenerCookiesRespaldo(contexto: Context): String? {
+        return contexto.almacenDatos.data
+            .map { prefs -> prefs[CLAVE_COOKIES_RESPALDO]?.takeIf { it.isNotBlank() } }
+            .first()
+    }
+
+    suspend fun guardarCookiesRespaldo(contexto: Context, cookies: String?) {
+        contexto.almacenDatos.edit { prefs ->
+            if (cookies.isNullOrBlank()) {
+                prefs.remove(CLAVE_COOKIES_RESPALDO)
+            } else {
+                prefs[CLAVE_COOKIES_RESPALDO] = cookies
+            }
         }
     }
 }

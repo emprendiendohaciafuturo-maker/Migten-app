@@ -9,7 +9,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.datos.ConstantesMigten
 import com.example.datos.GestorNotificacionesSistema
+import com.example.datos.InfoActualizacion
+import com.example.datos.RepositorioActualizacion
 import com.example.datos.RepositorioNotificaciones
+import com.example.datos.UtilidadMultimedia
 import com.example.red.MonitorConexion
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -40,7 +43,10 @@ data class EstadoInterfaz(
     val estaRecargando: Boolean = false,
     val urlActual: String = ConstantesMigten.URL_PRINCIPAL,
     val puedeVolver: Boolean = false,
-    val solicitudArchivo: SolicitudArchivo? = null
+    val solicitudArchivo: SolicitudArchivo? = null,
+    val imagenPendienteElegirEdicion: Uri? = null,
+    val imagenEnEdicion: Uri? = null,
+    val actualizacionDisponible: InfoActualizacion? = null
 )
 
 class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacion) {
@@ -66,9 +72,11 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
     private var callbackArchivoPendiente: ValueCallback<Array<Uri>>? = null
     private var trabajoSondeo: Job? = null
     private var cargaInicialCompletada = false
+    private var actualizacionConsultada = false
 
     init {
         observarConexion()
+        consultarActualizacionSiAplica()
     }
 
     private fun observarConexion() {
@@ -81,17 +89,36 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
                             estaRecargando = false
                         )
                     }
-                } else if (_estado.value.estadoCarga == EstadoCarga.SinConexion) {
-                    _estado.update { actual ->
-                        actual.copy(
-                            estadoCarga = if (cargaInicialCompletada) EstadoCarga.MostrandoWeb else EstadoCarga.Cargando,
-                            progresoCarga = 0
-                        )
+                } else {
+                    consultarActualizacionSiAplica()
+                    if (_estado.value.estadoCarga == EstadoCarga.SinConexion) {
+                        _estado.update { actual ->
+                            actual.copy(
+                                estadoCarga = if (cargaInicialCompletada) EstadoCarga.MostrandoWeb else EstadoCarga.Cargando,
+                                progresoCarga = 0
+                            )
+                        }
+                        _eventoCargarUrl.tryEmit(_estado.value.urlActual)
                     }
-                    _eventoCargarUrl.tryEmit(_estado.value.urlActual)
                 }
             }
         }
+    }
+
+    private fun consultarActualizacionSiAplica() {
+        if (actualizacionConsultada) return
+        if (!monitorConexion.verificarConexionActual()) return
+        actualizacionConsultada = true
+        viewModelScope.launch {
+            val info = RepositorioActualizacion.consultarActualizacionDisponible()
+            if (info != null) {
+                _estado.update { it.copy(actualizacionDisponible = info) }
+            }
+        }
+    }
+
+    fun descartarAvisoActualizacion() {
+        _estado.update { it.copy(actualizacionDisponible = null) }
     }
 
     fun iniciarSondeoActivo() {
@@ -111,10 +138,17 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
         trabajoSondeo = null
     }
 
+    fun alConcederPermisoNotificaciones() {
+        if (monitorConexion.verificarConexionActual()) {
+            verificarNotificacionesAhora()
+        }
+    }
+
     fun verificarNotificacionesAhora() {
         viewModelScope.launch {
-            val resultado = RepositorioNotificaciones.consultarSinLeer()
-            GestorNotificacionesSistema.procesarYNotificar(getApplication(), resultado)
+            val contexto = getApplication<Application>()
+            val resultado = RepositorioNotificaciones.consultarSinLeer(contexto)
+            GestorNotificacionesSistema.procesarYNotificar(contexto, resultado)
         }
     }
 
@@ -148,6 +182,7 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
             _estado.update { it.copy(estadoCarga = EstadoCarga.SinConexion, estaRecargando = false) }
             return
         }
+        consultarActualizacionSiAplica()
         _estado.update {
             it.copy(
                 estadoCarga = if (cargaInicialCompletada) EstadoCarga.MostrandoWeb else EstadoCarga.Cargando,
@@ -184,8 +219,11 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
                 puedeVolver = puedeVolver
             )
         }
-        if (conectado) {
-            verificarNotificacionesAhora()
+        viewModelScope.launch {
+            RepositorioNotificaciones.sincronizarSesionDesdeWebView(getApplication())
+            if (conectado) {
+                verificarNotificacionesAhora()
+            }
         }
     }
 
@@ -220,15 +258,76 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
                 solicitudArchivo = SolicitudArchivo(
                     permiteMultiples = permiteMultiples,
                     tiposAceptados = tipos
-                )
+                ),
+                imagenPendienteElegirEdicion = null,
+                imagenEnEdicion = null
             )
         }
     }
 
-    fun entregarArchivos(uris: Array<Uri>?) {
+    fun procesarArchivosSeleccionados(uris: Array<Uri>) {
+        if (uris.isEmpty()) {
+            cancelarFlujoArchivo()
+            return
+        }
+        val contexto = getApplication<Application>()
+        if (uris.size == 1 && UtilidadMultimedia.esImagenEditable(contexto, uris[0])) {
+            _estado.update {
+                it.copy(
+                    solicitudArchivo = null,
+                    imagenPendienteElegirEdicion = uris[0]
+                )
+            }
+        } else {
+            entregarArchivosDirectos(uris)
+        }
+    }
+
+    fun abrirEditorImagen() {
+        val uri = _estado.value.imagenPendienteElegirEdicion ?: return
+        _estado.update {
+            it.copy(
+                imagenPendienteElegirEdicion = null,
+                imagenEnEdicion = uri
+            )
+        }
+    }
+
+    fun subirImagenSinEditar() {
+        val uri = _estado.value.imagenPendienteElegirEdicion
+        if (uri != null) {
+            entregarArchivosDirectos(arrayOf(uri))
+        } else {
+            cancelarFlujoArchivo()
+        }
+    }
+
+    fun entregarImagenEditada(uriEditada: Uri) {
+        entregarArchivosDirectos(arrayOf(uriEditada))
+    }
+
+    private fun entregarArchivosDirectos(uris: Array<Uri>) {
         callbackArchivoPendiente?.onReceiveValue(uris)
         callbackArchivoPendiente = null
-        _estado.update { it.copy(solicitudArchivo = null) }
+        _estado.update {
+            it.copy(
+                solicitudArchivo = null,
+                imagenPendienteElegirEdicion = null,
+                imagenEnEdicion = null
+            )
+        }
+    }
+
+    fun cancelarFlujoArchivo() {
+        callbackArchivoPendiente?.onReceiveValue(null)
+        callbackArchivoPendiente = null
+        _estado.update {
+            it.copy(
+                solicitudArchivo = null,
+                imagenPendienteElegirEdicion = null,
+                imagenEnEdicion = null
+            )
+        }
     }
 
     override fun onCleared() {

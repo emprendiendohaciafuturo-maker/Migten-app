@@ -4,7 +4,9 @@ import android.net.Uri
 
 object ConstantesMigten {
     const val URL_PRINCIPAL = "https://www.migten.com"
-    const val URL_NOTIFICACIONES = "https://www.migten.com/usuario/notificaciones-sin-leer"
+    const val URL_SIN_WWW = "https://migten.com"
+    const val URL_NOTIFICACIONES = "https://www.migten.com/notificaciones/contar"
+    const val URL_ACTUALIZACION = "https://www.migten.com/aplicacion/actualizacion"
     const val NOMBRE_COOKIE_SESION = "migten.sesion"
 
     val HOSTS_PERMITIDOS = setOf("migten.com", "www.migten.com")
@@ -16,6 +18,9 @@ object ConstantesMigten {
 
     const val INTERVALO_SONDEO_ACTIVO_MS = 60_000L
     const val INTERVALO_TRABAJO_MINUTOS = 15L
+
+    const val USER_AGENT_ESTANDAR =
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     fun esUrlMigten(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
