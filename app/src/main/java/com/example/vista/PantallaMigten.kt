@@ -162,6 +162,7 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
             webView.loadUrl(estado.urlActual)
         }
         onDispose {
+            webView.removeJavascriptInterface(PuenteWebMigten.NOMBRE_INTERFAZ)
             webView.stopLoading()
             webView.destroy()
         }
@@ -606,6 +607,14 @@ private fun crearWebViewMigten(
                         alFallarRedPrincipal()
                     }
                 }
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: android.webkit.RenderProcessGoneDetail?
+            ): Boolean {
+                alFallarRedPrincipal()
+                return true
             }
         }
 
