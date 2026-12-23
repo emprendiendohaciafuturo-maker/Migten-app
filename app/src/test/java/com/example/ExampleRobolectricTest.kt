@@ -93,4 +93,33 @@ class ExampleRobolectricTest {
 
         assertTrue(UtilidadMultimedia.esImagenEditable(contexto, fotoUri))
     }
+
+    @Test
+    fun resuelveTiposSoloMultimediaIncluyendoGif() {
+        assertEquals(true to true, com.example.vista.resolverTiposMultimedia(emptyList()))
+        assertEquals(true to true, com.example.vista.resolverTiposMultimedia(listOf("*/*")))
+        assertEquals(true to false, com.example.vista.resolverTiposMultimedia(listOf("image/gif")))
+        assertEquals(false to true, com.example.vista.resolverTiposMultimedia(listOf("video/mp4")))
+        assertEquals(true to true, com.example.vista.resolverTiposMultimedia(listOf("application/pdf")))
+    }
+
+    @Test
+    fun infiereNombreYMimeParaDescargaDeImagenes() {
+        assertEquals(
+            "image/gif",
+            UtilidadMultimedia.inferirMimeImagenDeUrl("https://www.migten.com/media/gato.gif?v=1")
+        )
+        assertEquals(
+            "gato.gif",
+            UtilidadMultimedia.sugerirNombreImagen("https://www.migten.com/media/gato.gif?v=1", "image/gif")
+        )
+        assertEquals(
+            "image/png",
+            UtilidadMultimedia.inferirMimeImagenDeUrl("https://www.migten.com/media/banner.png")
+        )
+        assertEquals(
+            "12345.jpg",
+            UtilidadMultimedia.sugerirNombreImagen("https://www.migten.com/img/12345", "image/jpeg")
+        )
+    }
 }

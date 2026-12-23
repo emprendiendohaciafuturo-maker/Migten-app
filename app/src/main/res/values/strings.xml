@@ -12,20 +12,18 @@
     <string name="notificacion_titulo">Migten</string>
     <string name="notificacion_texto_singular">Tienes 1 notificación sin leer</string>
     <string name="notificacion_texto_plural">Tienes %1$s notificaciones sin leer</string>
-    <string name="selector_titulo">Subir contenido</string>
-    <string name="selector_subtitulo">Elige cómo deseas adjuntar tu imagen, video o archivo</string>
+    <string name="selector_titulo">Subir multimedia</string>
+    <string name="selector_subtitulo">Elige una imagen, GIF o video para adjuntar</string>
     <string name="opcion_tomar_foto">Tomar foto con cámara</string>
     <string name="opcion_tomar_foto_desc">Captura una fotografía al instante</string>
     <string name="opcion_grabar_video">Grabar video con cámara</string>
     <string name="opcion_grabar_video_desc">Graba un video directamente</string>
-    <string name="opcion_elegir_galeria_media">Elegir foto o video</string>
-    <string name="opcion_elegir_galeria_media_desc">Selecciona imágenes o videos guardados</string>
-    <string name="opcion_elegir_imagen">Elegir imagen de la galería</string>
-    <string name="opcion_elegir_imagen_desc">Selecciona una foto guardada</string>
+    <string name="opcion_elegir_galeria_media">Elegir foto, GIF o video</string>
+    <string name="opcion_elegir_galeria_media_desc">Selecciona fotos, GIFs o videos guardados</string>
+    <string name="opcion_elegir_imagen">Elegir imagen o GIF</string>
+    <string name="opcion_elegir_imagen_desc">Selecciona fotos o GIFs guardados</string>
     <string name="opcion_elegir_video">Elegir video de la galería</string>
     <string name="opcion_elegir_video_desc">Selecciona un video guardado</string>
-    <string name="opcion_elegir_archivo">Elegir archivo del dispositivo</string>
-    <string name="opcion_elegir_archivo_desc">Documentos, imágenes, videos u otros formatos</string>
     <string name="permiso_camara_denegado">Se requiere permiso de cámara para capturar fotos o videos.</string>
     <string name="error_preparar_camara">No fue posible preparar la cámara en este dispositivo.</string>
     <string name="error_abrir_enlace">No se encontró una aplicación para abrir este enlace.</string>
@@ -68,4 +66,10 @@
     <string name="editor_error_guardar">No se pudo guardar la imagen editada.</string>
     <string name="compartir_titulo">Compartir</string>
     <string name="compartir_error">No fue posible compartir este contenido.</string>
+    <string name="menu_imagen_titulo">Opciones de imagen</string>
+    <string name="menu_imagen_descargar">Descargar imagen</string>
+    <string name="menu_imagen_descargar_desc">Guardar en la carpeta de Descargas</string>
+    <string name="menu_imagen_cancelar">Cancelar</string>
+    <string name="descarga_imagen_iniciada">Descargando imagen en Descargas...</string>
+    <string name="descarga_imagen_guardada">Imagen guardada en Descargas.</string>
 </resources>

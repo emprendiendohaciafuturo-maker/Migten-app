@@ -8,6 +8,9 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
@@ -128,6 +131,8 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
     val mensajeErrorEnlace = stringResource(R.string.error_abrir_enlace)
     val mensajeDescargaIniciada = stringResource(R.string.descarga_iniciada)
     val mensajeDescargaCompletada = stringResource(R.string.descarga_completada)
+    val mensajeDescargaImagenIniciada = stringResource(R.string.descarga_imagen_iniciada)
+    val mensajeDescargaImagenGuardada = stringResource(R.string.descarga_imagen_guardada)
     val mensajeDescargaError = stringResource(R.string.descarga_error)
 
     val mostrarMensaje: (String) -> Unit = { texto ->
@@ -151,6 +156,12 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
             },
             alCambiarTope = { enTope -> estaEnTope = enTope },
             alMostrarMensaje = mostrarMensaje,
+            alMantenerImagen = { urlImagen ->
+                controlador.mostrarMenuDescargaImagen(urlImagen)
+            },
+            alConocerUserAgent = { ua ->
+                controlador.guardarUserAgentWebView(ua)
+            },
             mensajeDescargaIniciada = mensajeDescargaIniciada,
             mensajeDescargaCompletada = mensajeDescargaCompletada,
             mensajeDescargaError = mensajeDescargaError
@@ -282,6 +293,25 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
             alConfirmar = { uriEditada -> controlador.entregarImagenEditada(uriEditada) },
             alCancelar = { controlador.cancelarFlujoArchivo() },
             alMostrarError = mostrarMensaje
+        )
+    }
+
+    val urlImagenMenu = estado.urlImagenParaDescargar
+    if (urlImagenMenu != null) {
+        MenuImagenModal(
+            alDescargar = {
+                controlador.cerrarMenuDescargaImagen()
+                descargarImagenDesdeUrl(
+                    contexto = contexto,
+                    webView = webView,
+                    urlImagen = urlImagenMenu,
+                    alMostrarMensaje = mostrarMensaje,
+                    mensajeIniciada = mensajeDescargaImagenIniciada,
+                    mensajeGuardada = mensajeDescargaImagenGuardada,
+                    mensajeError = mensajeDescargaError
+                )
+            },
+            alCancelar = { controlador.cerrarMenuDescargaImagen() }
         )
     }
 
@@ -485,6 +515,8 @@ private fun crearWebViewMigten(
     alSolicitarArchivo: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Unit,
     alCambiarTope: (Boolean) -> Unit,
     alMostrarMensaje: (String) -> Unit,
+    alMantenerImagen: (String) -> Unit,
+    alConocerUserAgent: (String?) -> Unit,
     mensajeDescargaIniciada: String,
     mensajeDescargaCompletada: String,
     mensajeDescargaError: String
@@ -509,6 +541,8 @@ private fun crearWebViewMigten(
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         }
 
+        alConocerUserAgent(settings.userAgentString)
+
         val gestorCookies = CookieManager.getInstance()
         gestorCookies.setAcceptCookie(true)
         gestorCookies.setAcceptThirdPartyCookies(this, true)
@@ -524,6 +558,38 @@ private fun crearWebViewMigten(
 
         setOnScrollChangeListener { _, _, scrollY, _, _ ->
             alCambiarTope(scrollY == 0)
+        }
+
+        setOnLongClickListener { vista ->
+            val resultado = hitTestResult
+            val tipo = resultado.type
+            when (tipo) {
+                WebView.HitTestResult.IMAGE_TYPE -> {
+                    val urlImagen = resultado.extra
+                    if (!urlImagen.isNullOrBlank()) {
+                        vista.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        alMantenerImagen(urlImagen)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                    val respaldo = resultado.extra
+                    val manejador = Handler(Looper.getMainLooper()) { msg ->
+                        val srcReal = msg.data?.getString("src")?.takeIf { it.isNotBlank() }
+                        val finalUrl = srcReal ?: respaldo
+                        if (!finalUrl.isNullOrBlank()) {
+                            alMantenerImagen(finalUrl)
+                        }
+                        true
+                    }
+                    vista.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    requestFocusNodeHref(manejador.obtainMessage())
+                    true
+                }
+                else -> false
+            }
         }
 
         setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
@@ -634,6 +700,50 @@ private fun crearWebViewMigten(
                 return true
             }
         }
+    }
+}
+
+private fun descargarImagenDesdeUrl(
+    contexto: Context,
+    webView: WebView,
+    urlImagen: String,
+    alMostrarMensaje: (String) -> Unit,
+    mensajeIniciada: String,
+    mensajeGuardada: String,
+    mensajeError: String
+) {
+    when {
+        urlImagen.startsWith("http://", ignoreCase = true) ||
+            urlImagen.startsWith("https://", ignoreCase = true) -> {
+            val iniciada = UtilidadMultimedia.iniciarDescargaImagen(
+                contexto = contexto,
+                url = urlImagen,
+                userAgent = webView.settings.userAgentString
+            )
+            alMostrarMensaje(if (iniciada) mensajeIniciada else mensajeError)
+        }
+        urlImagen.startsWith("data:", ignoreCase = true) -> {
+            val mimeExtraido = urlImagen.substringAfter("data:", "").substringBefore(";").ifBlank { "image/jpeg" }
+            val nombre = UtilidadMultimedia.sugerirNombreImagen("imagen", mimeExtraido)
+            val guardada = UtilidadMultimedia.guardarBase64EnDescargas(
+                contexto = contexto,
+                base64Crudo = urlImagen,
+                mimeType = mimeExtraido,
+                nombreSugerido = nombre
+            )
+            alMostrarMensaje(if (guardada) mensajeGuardada else mensajeError)
+        }
+        urlImagen.startsWith("blob:", ignoreCase = true) -> {
+            val nombre = UtilidadMultimedia.sugerirNombreImagen("imagen", "image/jpeg")
+            val urlJs = JSONObject.quote(urlImagen)
+            val nombreJs = JSONObject.quote(nombre)
+            val mimeJs = JSONObject.quote("image/jpeg")
+            webView.evaluateJavascript(
+                "if (window.__migtenDescargarBlob) { window.__migtenDescargarBlob($urlJs, $nombreJs, $mimeJs); }",
+                null
+            )
+        }
+        else -> alMostrarMensaje(mensajeError)
     }
 }
 

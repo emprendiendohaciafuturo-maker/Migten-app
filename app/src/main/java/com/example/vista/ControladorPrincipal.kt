@@ -7,6 +7,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.datos.AlmacenPreferencias
 import com.example.datos.ConstantesMigten
 import com.example.datos.GestorNotificacionesSistema
 import com.example.datos.InfoActualizacion
@@ -14,6 +15,7 @@ import com.example.datos.RepositorioActualizacion
 import com.example.datos.RepositorioNotificaciones
 import com.example.datos.UtilidadMultimedia
 import com.example.red.MonitorConexion
+import com.example.trabajo.TrabajadorNotificaciones
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -46,6 +48,7 @@ data class EstadoInterfaz(
     val solicitudArchivo: SolicitudArchivo? = null,
     val imagenPendienteElegirEdicion: Uri? = null,
     val imagenEnEdicion: Uri? = null,
+    val urlImagenParaDescargar: String? = null,
     val actualizacionDisponible: InfoActualizacion? = null
 )
 
@@ -121,6 +124,34 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
         _estado.update { it.copy(actualizacionDisponible = null) }
     }
 
+    fun guardarUserAgentWebView(userAgent: String?) {
+        if (userAgent.isNullOrBlank()) return
+        viewModelScope.launch {
+            AlmacenPreferencias.guardarUserAgent(getApplication(), userAgent)
+        }
+    }
+
+    fun sincronizarSesionEnPausa() {
+        viewModelScope.launch {
+            RepositorioNotificaciones.sincronizarSesionDesdeWebView(
+                contexto = getApplication(),
+                limpiarSiAusente = false
+            )
+        }
+    }
+
+    fun alPasarASegundoPlano() {
+        val contexto = getApplication<Application>()
+        viewModelScope.launch {
+            RepositorioNotificaciones.sincronizarSesionDesdeWebView(
+                contexto = contexto,
+                limpiarSiAusente = false
+            )
+        }
+        TrabajadorNotificaciones.programarRevisionPeriodica(contexto)
+        TrabajadorNotificaciones.programarRevisionAlSalir(contexto)
+    }
+
     fun iniciarSondeoActivo() {
         if (trabajoSondeo?.isActive == true) return
         trabajoSondeo = viewModelScope.launch {
@@ -147,9 +178,22 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
     fun verificarNotificacionesAhora() {
         viewModelScope.launch {
             val contexto = getApplication<Application>()
+            RepositorioNotificaciones.sincronizarSesionDesdeWebView(
+                contexto = contexto,
+                limpiarSiAusente = false
+            )
             val resultado = RepositorioNotificaciones.consultarSinLeer(contexto)
             GestorNotificacionesSistema.procesarYNotificar(contexto, resultado)
         }
+    }
+
+    fun mostrarMenuDescargaImagen(urlImagen: String) {
+        if (urlImagen.isBlank()) return
+        _estado.update { it.copy(urlImagenParaDescargar = urlImagen) }
+    }
+
+    fun cerrarMenuDescargaImagen() {
+        _estado.update { it.copy(urlImagenParaDescargar = null) }
     }
 
     fun establecerUrlInicial(url: String?) {
@@ -220,7 +264,10 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
             )
         }
         viewModelScope.launch {
-            RepositorioNotificaciones.sincronizarSesionDesdeWebView(getApplication())
+            RepositorioNotificaciones.sincronizarSesionDesdeWebView(
+                contexto = getApplication(),
+                limpiarSiAusente = ConstantesMigten.esUrlMigten(urlFinal)
+            )
             if (conectado) {
                 verificarNotificacionesAhora()
             }

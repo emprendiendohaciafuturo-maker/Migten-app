@@ -30,7 +30,11 @@ class MainActivity : ComponentActivity() {
             LifecycleEventObserver { _, evento ->
                 when (evento) {
                     Lifecycle.Event.ON_START -> controlador.iniciarSondeoActivo()
-                    Lifecycle.Event.ON_STOP -> controlador.detenerSondeoActivo()
+                    Lifecycle.Event.ON_PAUSE -> controlador.sincronizarSesionEnPausa()
+                    Lifecycle.Event.ON_STOP -> {
+                        controlador.detenerSondeoActivo()
+                        controlador.alPasarASegundoPlano()
+                    }
                     else -> Unit
                 }
             }

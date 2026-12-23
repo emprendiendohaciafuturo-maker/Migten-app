@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.webkit.CookieManager
 import androidx.core.app.NotificationCompat
@@ -42,21 +43,24 @@ object RepositorioNotificaciones {
             .build()
     }
 
-    fun leerCookiesDeWebView(): String? {
-        val gestor = runCatching { CookieManager.getInstance() }.getOrNull() ?: return null
+    private fun consultarCookiesWebView(): Pair<Boolean, String?> {
+        val gestor = runCatching { CookieManager.getInstance() }.getOrNull()
+            ?: return false to null
         val candidatos = listOf(
             gestor.getCookie(ConstantesMigten.URL_PRINCIPAL),
             gestor.getCookie(ConstantesMigten.URL_SIN_WWW),
             gestor.getCookie(ConstantesMigten.URL_NOTIFICACIONES)
-        ).filterNotNull()
-
-        for (cadena in candidatos) {
+        )
+        val noVacios = candidatos.filterNotNull().filter { it.isNotBlank() }
+        for (cadena in noVacios) {
             if (contieneCookieSesion(cadena)) {
-                return cadena
+                return true to cadena
             }
         }
-        return null
+        return (noVacios.isNotEmpty()) to null
     }
+
+    fun leerCookiesDeWebView(): String? = consultarCookiesWebView().second
 
     fun contieneCookieSesion(cadenaCookies: String?): Boolean {
         if (cadenaCookies.isNullOrBlank()) return false
@@ -68,10 +72,19 @@ object RepositorioNotificaciones {
             }
     }
 
-    suspend fun sincronizarSesionDesdeWebView(contexto: Context) {
-        val cookiesWebView = leerCookiesDeWebView()
-        if (cookiesWebView != null) {
-            AlmacenPreferencias.guardarCookiesRespaldo(contexto, cookiesWebView)
+    suspend fun sincronizarSesionDesdeWebView(
+        contexto: Context,
+        limpiarSiAusente: Boolean = false
+    ) {
+        runCatching { CookieManager.getInstance().flush() }
+        val (tieneCookiesDominio, cookiesSesion) = consultarCookiesWebView()
+        when {
+            cookiesSesion != null -> {
+                AlmacenPreferencias.guardarCookiesRespaldo(contexto, cookiesSesion)
+            }
+            limpiarSiAusente && tieneCookiesDominio -> {
+                AlmacenPreferencias.guardarCookiesRespaldo(contexto, null)
+            }
         }
     }
 
@@ -90,43 +103,90 @@ object RepositorioNotificaciones {
             val cookies = obtenerCookiesConSesion(contexto)
                 ?: return@withContext ResultadoNotificaciones.SinSesion
 
-            val peticion = Request.Builder()
-                .url(ConstantesMigten.URL_NOTIFICACIONES)
-                .header("Cookie", cookies)
-                .header("Accept", "application/json, text/plain, */*")
-                .header("User-Agent", ConstantesMigten.USER_AGENT_ESTANDAR)
-                .header("Referer", ConstantesMigten.URL_PRINCIPAL)
-                .header("X-Requested-With", "XMLHttpRequest")
-                .get()
-                .build()
+            val userAgent = AlmacenPreferencias.obtenerUserAgent(contexto)
+                ?: ConstantesMigten.USER_AGENT_ESTANDAR
 
             runCatching {
-                clienteHttp.newCall(peticion).execute().use { respuesta ->
-                    if (respuesta.code in 300..399) {
-                        return@withContext ResultadoNotificaciones.SinSesion
+                var urlActual = ConstantesMigten.URL_NOTIFICACIONES
+                var saltos = 0
+
+                while (saltos <= 2) {
+                    val peticion = Request.Builder()
+                        .url(urlActual)
+                        .header("Cookie", cookies)
+                        .header("Accept", "application/json, text/plain, */*")
+                        .header("User-Agent", userAgent)
+                        .header("Referer", ConstantesMigten.URL_PRINCIPAL)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .get()
+                        .build()
+
+                    clienteHttp.newCall(peticion).execute().use { respuesta ->
+                        if (respuesta.code in 300..399) {
+                            val destino = respuesta.header("Location")
+                            if (destino.isNullOrBlank()) {
+                                return@withContext ResultadoNotificaciones.SinSesion
+                            }
+                            val urlResuelta = resolverRedireccionSegura(urlActual, destino)
+                                ?: return@withContext ResultadoNotificaciones.SinSesion
+                            if (esRutaLogin(urlResuelta)) {
+                                return@withContext ResultadoNotificaciones.SinSesion
+                            }
+                            urlActual = urlResuelta
+                            saltos++
+                        } else if (!respuesta.isSuccessful) {
+                            return@withContext ResultadoNotificaciones.Error
+                        } else {
+                            val cuerpo = respuesta.body?.string()?.trim().orEmpty()
+                            if (cuerpo.isEmpty() || !cuerpo.startsWith("{")) {
+                                return@withContext ResultadoNotificaciones.Error
+                            }
+                            val json = JSONObject(cuerpo)
+                            val estado = json.optString("estado", "error").trim()
+                            val valorBruto = json.opt("notificaciones")
+                            val textoNormalizado = normalizarCantidad(valorBruto)
+                            val esCero = textoNormalizado == "0"
+                            return@withContext ResultadoNotificaciones.Exito(
+                                estado = estado,
+                                textoCantidad = textoNormalizado,
+                                esCero = esCero
+                            )
+                        }
                     }
-                    if (!respuesta.isSuccessful) {
-                        return@withContext ResultadoNotificaciones.Error
-                    }
-                    val cuerpo = respuesta.body?.string()?.trim().orEmpty()
-                    if (cuerpo.isEmpty() || !cuerpo.startsWith("{")) {
-                        return@withContext ResultadoNotificaciones.Error
-                    }
-                    val json = JSONObject(cuerpo)
-                    val estado = json.optString("estado", "error").trim()
-                    val valorBruto = json.opt("notificaciones")
-                    val textoNormalizado = normalizarCantidad(valorBruto)
-                    val esCero = textoNormalizado == "0"
-                    ResultadoNotificaciones.Exito(
-                        estado = estado,
-                        textoCantidad = textoNormalizado,
-                        esCero = esCero
-                    )
                 }
+                ResultadoNotificaciones.Error
             }.getOrElse {
                 ResultadoNotificaciones.Error
             }
         }
+
+    private fun resolverRedireccionSegura(urlBase: String, location: String): String? {
+        val baseUri = runCatching { Uri.parse(urlBase) }.getOrNull() ?: return null
+        val resuelta = when {
+            location.startsWith("http://", ignoreCase = true) ||
+                location.startsWith("https://", ignoreCase = true) -> location
+            location.startsWith("/") -> {
+                val esquema = baseUri.scheme ?: "https"
+                val host = baseUri.host ?: return null
+                "$esquema://$host$location"
+            }
+            else -> return null
+        }
+        return if (ConstantesMigten.esUrlMigten(resuelta)) {
+            ConstantesMigten.normalizarUrlMigten(resuelta)
+        } else {
+            null
+        }
+    }
+
+    private fun esRutaLogin(url: String): Boolean {
+        val baja = url.lowercase()
+        return baja.contains("/login") ||
+            baja.contains("/iniciar-sesion") ||
+            baja.contains("/acceder") ||
+            baja.contains("/entrar") ||
+            baja.contains("/auth")
+    }
 
     internal fun normalizarCantidad(valorBruto: Any?): String {
         return when (valorBruto) {
@@ -155,9 +215,10 @@ object GestorNotificacionesSistema {
             val canal = NotificationChannel(
                 ConstantesMigten.CANAL_NOTIFICACIONES_ID,
                 nombre,
-                NotificationManager.IMPORTANCE_DEFAULT
+                NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = descripcion
+                enableVibration(true)
             }
             val gestor = contexto.getSystemService(NotificationManager::class.java)
             gestor?.createNotificationChannel(canal)
@@ -223,7 +284,8 @@ object GestorNotificacionesSistema {
             .setSmallIcon(R.drawable.ic_notificacion_migten)
             .setContentTitle(contexto.getString(R.string.notificacion_titulo))
             .setContentText(texto)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(pendiente)
             .build()

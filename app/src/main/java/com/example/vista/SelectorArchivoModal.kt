@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,8 +21,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
@@ -36,6 +35,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -149,45 +149,8 @@ fun SelectorArchivoModal(
         }
     }
 
-    val lanzadorDocumentoUnico = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            alSeleccionar(arrayOf(uri))
-        }
-    }
-
-    val lanzadorDocumentosMultiples = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            alSeleccionar(uris.toTypedArray())
-        }
-    }
-
-    val aceptaImagenes = remember(solicitud.tiposAceptados) {
-        solicitud.tiposAceptados.isEmpty() || solicitud.tiposAceptados.any { tipo ->
-            tipo == "*/*" || tipo.startsWith("image") ||
-                tipo.equals(".jpg", ignoreCase = true) ||
-                tipo.equals(".jpeg", ignoreCase = true) ||
-                tipo.equals(".png", ignoreCase = true) ||
-                tipo.equals(".webp", ignoreCase = true) ||
-                tipo.equals(".gif", ignoreCase = true)
-        }
-    }
-
-    val aceptaVideos = remember(solicitud.tiposAceptados) {
-        solicitud.tiposAceptados.isEmpty() || solicitud.tiposAceptados.any { tipo ->
-            tipo == "*/*" || tipo.startsWith("video") ||
-                tipo.equals(".mp4", ignoreCase = true) ||
-                tipo.equals(".mov", ignoreCase = true) ||
-                tipo.equals(".webm", ignoreCase = true) ||
-                tipo.equals(".mkv", ignoreCase = true)
-        }
-    }
-
-    val tiposMimeNormalizados = remember(solicitud.tiposAceptados) {
-        normalizarTiposMime(solicitud.tiposAceptados)
+    val (aceptaImagenes, aceptaVideos) = remember(solicitud.tiposAceptados) {
+        resolverTiposMultimedia(solicitud.tiposAceptados)
     }
 
     ModalBottomSheet(
@@ -236,52 +199,89 @@ fun SelectorArchivoModal(
                 )
             }
 
-            if (aceptaImagenes || aceptaVideos) {
-                val tipoVisual = when {
-                    aceptaImagenes && aceptaVideos -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
-                    aceptaVideos -> ActivityResultContracts.PickVisualMedia.VideoOnly
-                    else -> ActivityResultContracts.PickVisualMedia.ImageOnly
-                }
-                val tituloGaleria = when {
-                    aceptaImagenes && aceptaVideos -> stringResource(R.string.opcion_elegir_galeria_media)
-                    aceptaVideos -> stringResource(R.string.opcion_elegir_video)
-                    else -> stringResource(R.string.opcion_elegir_imagen)
-                }
-                val descGaleria = when {
-                    aceptaImagenes && aceptaVideos -> stringResource(R.string.opcion_elegir_galeria_media_desc)
-                    aceptaVideos -> stringResource(R.string.opcion_elegir_video_desc)
-                    else -> stringResource(R.string.opcion_elegir_imagen_desc)
-                }
-
-                OpcionSelectorModal(
-                    icono = Icons.Outlined.PhotoLibrary,
-                    titulo = tituloGaleria,
-                    descripcion = descGaleria,
-                    etiquetaPrueba = "opcion_elegir_imagen",
-                    alPulsar = {
-                        val peticion = PickVisualMediaRequest(tipoVisual)
-                        if (solicitud.permiteMultiples) {
-                            lanzadorMediaMultiple.launch(peticion)
-                        } else {
-                            lanzadorMediaUnico.launch(peticion)
-                        }
-                    }
-                )
+            val tipoVisual = when {
+                aceptaImagenes && aceptaVideos -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                aceptaVideos -> ActivityResultContracts.PickVisualMedia.VideoOnly
+                else -> ActivityResultContracts.PickVisualMedia.ImageOnly
+            }
+            val tituloGaleria = when {
+                aceptaImagenes && aceptaVideos -> stringResource(R.string.opcion_elegir_galeria_media)
+                aceptaVideos -> stringResource(R.string.opcion_elegir_video)
+                else -> stringResource(R.string.opcion_elegir_imagen)
+            }
+            val descGaleria = when {
+                aceptaImagenes && aceptaVideos -> stringResource(R.string.opcion_elegir_galeria_media_desc)
+                aceptaVideos -> stringResource(R.string.opcion_elegir_video_desc)
+                else -> stringResource(R.string.opcion_elegir_imagen_desc)
             }
 
             OpcionSelectorModal(
-                icono = Icons.Outlined.AttachFile,
-                titulo = stringResource(R.string.opcion_elegir_archivo),
-                descripcion = stringResource(R.string.opcion_elegir_archivo_desc),
-                etiquetaPrueba = "opcion_elegir_archivo",
+                icono = Icons.Outlined.PhotoLibrary,
+                titulo = tituloGaleria,
+                descripcion = descGaleria,
+                etiquetaPrueba = "opcion_elegir_imagen",
                 alPulsar = {
+                    val peticion = PickVisualMediaRequest(tipoVisual)
                     if (solicitud.permiteMultiples) {
-                        lanzadorDocumentosMultiples.launch(tiposMimeNormalizados)
+                        lanzadorMediaMultiple.launch(peticion)
                     } else {
-                        lanzadorDocumentoUnico.launch(tiposMimeNormalizados)
+                        lanzadorMediaUnico.launch(peticion)
                     }
                 }
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MenuImagenModal(
+    alDescargar: () -> Unit,
+    alCancelar: () -> Unit
+) {
+    val estadoHoja = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = alCancelar,
+        sheetState = estadoHoja,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.menu_imagen_titulo),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            OpcionSelectorModal(
+                icono = Icons.Outlined.Download,
+                titulo = stringResource(R.string.menu_imagen_descargar),
+                descripcion = stringResource(R.string.menu_imagen_descargar_desc),
+                etiquetaPrueba = "opcion_descargar_imagen",
+                alPulsar = alDescargar
+            )
+
+            TextButton(
+                onClick = alCancelar,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("boton_cancelar_menu_imagen")
+            ) {
+                Text(
+                    text = stringResource(R.string.menu_imagen_cancelar),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
         }
     }
 }
@@ -384,6 +384,28 @@ private fun OpcionSelectorModal(
     }
 }
 
+internal fun resolverTiposMultimedia(tiposAceptados: List<String>): Pair<Boolean, Boolean> {
+    if (tiposAceptados.isEmpty()) return true to true
+
+    val aceptaTodo = tiposAceptados.any { it.trim() == "*/*" }
+    if (aceptaTodo) return true to true
+
+    val imagenes = tiposAceptados.any { tipo ->
+        val t = tipo.trim().lowercase()
+        t.startsWith("image") || t in setOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".heic", ".heif")
+    }
+    val videos = tiposAceptados.any { tipo ->
+        val t = tipo.trim().lowercase()
+        t.startsWith("video") || t in setOf(".mp4", ".mov", ".webm", ".mkv", ".avi", ".3gp", ".m4v")
+    }
+
+    return if (!imagenes && !videos) {
+        true to true
+    } else {
+        imagenes to videos
+    }
+}
+
 private fun crearUriCapturaTemporal(contexto: Context, esVideo: Boolean): Uri? {
     return runCatching {
         val carpeta = File(contexto.cacheDir, "fotos_camara").apply { mkdirs() }
@@ -398,17 +420,4 @@ private fun crearUriCapturaTemporal(contexto: Context, esVideo: Boolean): Uri? {
             archivo
         )
     }.getOrNull()
-}
-
-private fun normalizarTiposMime(tiposCrudos: List<String>): Array<String> {
-    if (tiposCrudos.isEmpty()) return arrayOf("*/*")
-    val mapaMime = MimeTypeMap.getSingleton()
-    val convertidos = tiposCrudos.mapNotNull { tipo ->
-        when {
-            tipo.contains("/") -> tipo
-            tipo.startsWith(".") -> mapaMime.getMimeTypeFromExtension(tipo.removePrefix(".").lowercase())
-            else -> null
-        }
-    }.distinct()
-    return if (convertidos.isEmpty()) arrayOf("*/*") else convertidos.toTypedArray()
 }

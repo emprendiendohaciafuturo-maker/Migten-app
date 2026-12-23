@@ -12,6 +12,7 @@ private val Context.almacenDatos by preferencesDataStore(name = "preferencias_mi
 object AlmacenPreferencias {
     private val CLAVE_ULTIMO_CONTEO_TEXTO = stringPreferencesKey("ultimo_conteo_notificaciones_texto")
     private val CLAVE_COOKIES_RESPALDO = stringPreferencesKey("cookies_sesion_migten_respaldo")
+    private val CLAVE_USER_AGENT = stringPreferencesKey("user_agent_webview")
 
     suspend fun obtenerUltimoConteo(contexto: Context): String {
         return contexto.almacenDatos.data
@@ -39,6 +40,19 @@ object AlmacenPreferencias {
             } else {
                 prefs[CLAVE_COOKIES_RESPALDO] = cookies
             }
+        }
+    }
+
+    suspend fun obtenerUserAgent(contexto: Context): String? {
+        return contexto.almacenDatos.data
+            .map { prefs -> prefs[CLAVE_USER_AGENT]?.takeIf { it.isNotBlank() } }
+            .first()
+    }
+
+    suspend fun guardarUserAgent(contexto: Context, userAgent: String?) {
+        if (userAgent.isNullOrBlank()) return
+        contexto.almacenDatos.edit { prefs ->
+            prefs[CLAVE_USER_AGENT] = userAgent.trim()
         }
     }
 }

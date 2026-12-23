@@ -71,16 +71,73 @@ object UtilidadMultimedia {
         return ext in setOf("jpg", "jpeg", "png", "webp", "bmp", "heic", "heif")
     }
 
+    fun inferirMimeImagenDeUrl(url: String): String {
+        val sinQuery = url.substringBefore('?').substringBefore('#')
+        val extension = sinQuery.substringAfterLast('.', "").lowercase()
+        return when (extension) {
+            "gif" -> "image/gif"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "bmp" -> "image/bmp"
+            "jpg", "jpeg" -> "image/jpeg"
+            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                ?.takeIf { it.startsWith("image/") }
+                ?: "image/jpeg"
+        }
+    }
+
+    fun sugerirNombreImagen(url: String, mimeType: String?): String {
+        val sinQuery = url.substringBefore('?').substringBefore('#')
+        val ultimoSegmento = sinQuery.substringAfterLast('/', "")
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val extDesdeMime = mimeType
+            ?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+            ?.takeIf { it.isNotBlank() }
+            ?: "jpg"
+
+        if (ultimoSegmento.isNotBlank() && ultimoSegmento.contains('.')) {
+            val extActual = ultimoSegmento.substringAfterLast('.').lowercase()
+            if (extActual in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic")) {
+                return ultimoSegmento
+            }
+        }
+
+        val base = ultimoSegmento
+            .substringBefore('.')
+            .takeIf { it.isNotBlank() && it.length <= 40 }
+            ?: "migten_${System.currentTimeMillis()}"
+        return "$base.$extDesdeMime"
+    }
+
+    fun iniciarDescargaImagen(
+        contexto: Context,
+        url: String,
+        userAgent: String
+    ): Boolean {
+        val mime = inferirMimeImagenDeUrl(url)
+        val nombre = sugerirNombreImagen(url, mime)
+        return iniciarDescargaHttp(
+            contexto = contexto,
+            url = url,
+            userAgent = userAgent,
+            contentDisposition = null,
+            mimeType = mime,
+            nombreForzado = nombre
+        )
+    }
+
     fun iniciarDescargaHttp(
         contexto: Context,
         url: String,
         userAgent: String,
         contentDisposition: String?,
-        mimeType: String?
+        mimeType: String?,
+        nombreForzado: String? = null
     ): Boolean {
         return runCatching {
             val uri = Uri.parse(url)
-            val nombre = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val nombre = nombreForzado?.takeIf { it.isNotBlank() }
+                ?: URLUtil.guessFileName(url, contentDisposition, mimeType)
             val gestorDescargas =
                 contexto.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
 
@@ -88,7 +145,7 @@ object UtilidadMultimedia {
                 if (!mimeType.isNullOrBlank()) {
                     setMimeType(mimeType)
                 }
-                val cookies = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+                val cookies = obtenerCookiesParaDescarga(url)
                 if (!cookies.isNullOrBlank()) {
                     addRequestHeader("Cookie", cookies)
                 }
@@ -105,6 +162,18 @@ object UtilidadMultimedia {
             gestorDescargas.enqueue(peticion)
             true
         }.getOrDefault(false)
+    }
+
+    private fun obtenerCookiesParaDescarga(url: String): String? {
+        val gestor = runCatching { CookieManager.getInstance() }.getOrNull() ?: return null
+        val directas = gestor.getCookie(url)
+        if (!directas.isNullOrBlank()) return directas
+        if (ConstantesMigten.esUrlMigten(url)) {
+            return gestor.getCookie(ConstantesMigten.URL_PRINCIPAL)
+                ?.takeIf { it.isNotBlank() }
+                ?: gestor.getCookie(ConstantesMigten.URL_SIN_WWW)?.takeIf { it.isNotBlank() }
+        }
+        return null
     }
 
     fun guardarBase64EnDescargas(
