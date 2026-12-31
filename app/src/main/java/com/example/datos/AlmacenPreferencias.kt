@@ -1,6 +1,7 @@
 package com.example.datos
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -13,6 +14,7 @@ object AlmacenPreferencias {
     private val CLAVE_ULTIMO_CONTEO_TEXTO = stringPreferencesKey("ultimo_conteo_notificaciones_texto")
     private val CLAVE_COOKIES_RESPALDO = stringPreferencesKey("cookies_sesion_migten_respaldo")
     private val CLAVE_USER_AGENT = stringPreferencesKey("user_agent_webview")
+    private val CLAVE_AVISO_BATERIA_MOSTRADO = booleanPreferencesKey("aviso_bateria_mostrado")
 
     suspend fun obtenerUltimoConteo(contexto: Context): String {
         return contexto.almacenDatos.data
@@ -53,6 +55,18 @@ object AlmacenPreferencias {
         if (userAgent.isNullOrBlank()) return
         contexto.almacenDatos.edit { prefs ->
             prefs[CLAVE_USER_AGENT] = userAgent.trim()
+        }
+    }
+
+    suspend fun yaSeMostroAvisoBateria(contexto: Context): Boolean {
+        return contexto.almacenDatos.data
+            .map { prefs -> prefs[CLAVE_AVISO_BATERIA_MOSTRADO] ?: false }
+            .first()
+    }
+
+    suspend fun marcarAvisoBateriaMostrado(contexto: Context) {
+        contexto.almacenDatos.edit { prefs ->
+            prefs[CLAVE_AVISO_BATERIA_MOSTRADO] = true
         }
     }
 }

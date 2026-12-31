@@ -48,6 +48,8 @@ data class EstadoInterfaz(
     val solicitudArchivo: SolicitudArchivo? = null,
     val imagenPendienteElegirEdicion: Uri? = null,
     val imagenEnEdicion: Uri? = null,
+    val videoPendienteElegirEdicion: Uri? = null,
+    val videoEnEdicion: Uri? = null,
     val urlImagenParaDescargar: String? = null,
     val actualizacionDisponible: InfoActualizacion? = null
 )
@@ -307,7 +309,9 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
                     tiposAceptados = tipos
                 ),
                 imagenPendienteElegirEdicion = null,
-                imagenEnEdicion = null
+                imagenEnEdicion = null,
+                videoPendienteElegirEdicion = null,
+                videoEnEdicion = null
             )
         }
     }
@@ -322,7 +326,16 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
             _estado.update {
                 it.copy(
                     solicitudArchivo = null,
-                    imagenPendienteElegirEdicion = uris[0]
+                    imagenPendienteElegirEdicion = uris[0],
+                    videoPendienteElegirEdicion = null
+                )
+            }
+        } else if (uris.size == 1 && UtilidadMultimedia.esVideo(contexto, uris[0])) {
+            _estado.update {
+                it.copy(
+                    solicitudArchivo = null,
+                    imagenPendienteElegirEdicion = null,
+                    videoPendienteElegirEdicion = uris[0]
                 )
             }
         } else {
@@ -353,6 +366,29 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
         entregarArchivosDirectos(arrayOf(uriEditada))
     }
 
+    fun abrirEditorVideo() {
+        val uri = _estado.value.videoPendienteElegirEdicion ?: return
+        _estado.update {
+            it.copy(
+                videoPendienteElegirEdicion = null,
+                videoEnEdicion = uri
+            )
+        }
+    }
+
+    fun subirVideoSinEditar() {
+        val uri = _estado.value.videoPendienteElegirEdicion ?: _estado.value.videoEnEdicion
+        if (uri != null) {
+            entregarArchivosDirectos(arrayOf(uri))
+        } else {
+            cancelarFlujoArchivo()
+        }
+    }
+
+    fun entregarVideoEditado(uriEditada: Uri) {
+        entregarArchivosDirectos(arrayOf(uriEditada))
+    }
+
     private fun entregarArchivosDirectos(uris: Array<Uri>) {
         callbackArchivoPendiente?.onReceiveValue(uris)
         callbackArchivoPendiente = null
@@ -360,7 +396,9 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
             it.copy(
                 solicitudArchivo = null,
                 imagenPendienteElegirEdicion = null,
-                imagenEnEdicion = null
+                imagenEnEdicion = null,
+                videoPendienteElegirEdicion = null,
+                videoEnEdicion = null
             )
         }
     }
@@ -372,7 +410,9 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
             it.copy(
                 solicitudArchivo = null,
                 imagenPendienteElegirEdicion = null,
-                imagenEnEdicion = null
+                imagenEnEdicion = null,
+                videoPendienteElegirEdicion = null,
+                videoEnEdicion = null
             )
         }
     }

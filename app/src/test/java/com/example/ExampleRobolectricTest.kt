@@ -122,4 +122,66 @@ class ExampleRobolectricTest {
             UtilidadMultimedia.sugerirNombreImagen("https://www.migten.com/img/12345", "image/jpeg")
         )
     }
+
+    @Test
+    fun historialEditorDeshacerRehacerYLimite() {
+        val historial = com.example.vista.HistorialEditor(maxPasos = 3)
+        assertFalse(historial.puedeDeshacer)
+        assertFalse(historial.puedeRehacer)
+
+        val e1 = historial.actual.copy(rotacionGrados = 90)
+        val e2 = e1.copy(voltearHorizontal = true)
+        val e3 = e2.copy(voltearVertical = true)
+        val e4 = e3.copy(textoSuperpuesto = "Hola")
+
+        historial.registrar(e1)
+        historial.registrar(e2)
+        historial.registrar(e3)
+        historial.registrar(e4)
+
+        assertTrue(historial.puedeDeshacer)
+        assertEquals(e3, historial.deshacer())
+        assertTrue(historial.puedeRehacer)
+        assertEquals(e2, historial.deshacer())
+        assertEquals(e1, historial.deshacer())
+        assertFalse(historial.puedeDeshacer) // e0 salió por maxPasos = 3
+
+        assertEquals(e2, historial.rehacer())
+        val ramaNueva = e2.copy(efecto = com.example.vista.EfectoImagen.SEPIA)
+        historial.registrar(ramaNueva)
+        assertFalse(historial.puedeRehacer)
+        assertEquals(ramaNueva, historial.actual)
+    }
+
+    @Test
+    fun recorteNueveDieciseisYTextoProporcional() {
+        val ratio916 = com.example.vista.ProporcionRecorte.NUEVE_DIECISEIS.ratio
+        assertNotNull(ratio916)
+        assertEquals(9f / 16f, ratio916!!, 0.0001f)
+
+        val rect = com.example.vista.MotorEditorImagen.ajustarARatio(ratio916, ratioImagen = 1f)
+        val ancho = rect.der - rect.izq
+        val alto = rect.abajo - rect.arriba
+        assertEquals(9f / 16f, ancho / alto, 0.01f)
+        assertTrue(rect.izq in 0f..1f && rect.arriba in 0f..1f)
+        assertTrue(rect.der in 0f..1f && rect.abajo in 0f..1f)
+
+        // Exacta proporcionalidad entre vista previa (500x1000) y exportación (1000x2000)
+        val (px1, py1) = com.example.vista.MotorEditorImagen.calcularCentroTextoPixel(0.25f, 0.75f, 500f, 1000f)
+        val (px2, py2) = com.example.vista.MotorEditorImagen.calcularCentroTextoPixel(0.25f, 0.75f, 1000f, 2000f)
+        assertEquals(px1 * 2f, px2, 0.001f)
+        assertEquals(py1 * 2f, py2, 0.001f)
+
+        val tam1 = com.example.vista.MotorEditorImagen.calcularTamanoTexto(500f, 1000f, 1.2f)
+        val tam2 = com.example.vista.MotorEditorImagen.calcularTamanoTexto(1000f, 2000f, 1.2f)
+        assertEquals(tam1 * 2f, tam2, 0.001f)
+    }
+
+    @Test
+    fun formateaTiempoDeVideoCorrectamente() {
+        assertEquals("00:00", com.example.vista.formatearTiempoMs(0L))
+        assertEquals("00:09", com.example.vista.formatearTiempoMs(9500L))
+        assertEquals("01:25", com.example.vista.formatearTiempoMs(85000L))
+        assertEquals("00:00", com.example.vista.formatearTiempoMs(-500L))
+    }
 }

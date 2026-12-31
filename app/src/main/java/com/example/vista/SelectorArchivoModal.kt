@@ -339,6 +339,58 @@ fun DialogoElegirEdicionImagen(
 }
 
 @Composable
+fun DialogoElegirEdicionVideo(
+    alEditar: () -> Unit,
+    alSubirTalCual: () -> Unit,
+    alCancelar: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = alCancelar,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = {
+            Text(
+                text = stringResource(R.string.elegir_edicion_video_titulo),
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(R.string.elegir_edicion_video_mensaje),
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = alEditar,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier.testTag("boton_editar_video")
+            ) {
+                Text(stringResource(R.string.boton_editar_video))
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = alSubirTalCual,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.testTag("boton_subir_video_tal_cual")
+            ) {
+                Text(
+                    text = stringResource(R.string.boton_subir_tal_cual),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    )
+}
+
+@Composable
 private fun OpcionSelectorModal(
     icono: ImageVector,
     titulo: String,

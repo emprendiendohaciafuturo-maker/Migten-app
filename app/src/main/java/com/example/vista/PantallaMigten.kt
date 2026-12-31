@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -62,6 +64,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -93,6 +96,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.datos.AlmacenPreferencias
 import com.example.datos.ConstantesMigten
 import com.example.datos.InfoActualizacion
 import com.example.datos.UtilidadMultimedia
@@ -108,11 +112,27 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
     val alcance = rememberCoroutineScope()
     var estaEnTope by remember { mutableStateOf(true) }
 
+    var mostrarAvisoBateria by remember { mutableStateOf(false) }
+
+    val verificarAvisoBateria: () -> Unit = {
+        alcance.launch {
+            val yaMostrado = AlmacenPreferencias.yaSeMostroAvisoBateria(contexto)
+            if (!yaMostrado) {
+                val energia = contexto.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val ignorando = energia?.isIgnoringBatteryOptimizations(contexto.packageName) ?: true
+                if (!ignorando) {
+                    mostrarAvisoBateria = true
+                }
+            }
+        }
+    }
+
     val lanzadorPermisoNotificaciones = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { concedido ->
         if (concedido) {
             controlador.alConcederPermisoNotificaciones()
+            verificarAvisoBateria()
         }
     }
 
@@ -124,7 +144,11 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
             ) == PackageManager.PERMISSION_GRANTED
             if (!concedido) {
                 lanzadorPermisoNotificaciones.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                verificarAvisoBateria()
             }
+        } else {
+            verificarAvisoBateria()
         }
     }
 
@@ -191,7 +215,7 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
         }
     }
 
-    val editorVisible = estado.imagenEnEdicion != null
+    val editorVisible = estado.imagenEnEdicion != null || estado.videoEnEdicion != null
     BackHandler(
         enabled = !editorVisible && estado.estadoCarga == EstadoCarga.MostrandoWeb && estado.puedeVolver
     ) {
@@ -296,6 +320,25 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
         )
     }
 
+    if (estado.videoPendienteElegirEdicion != null) {
+        DialogoElegirEdicionVideo(
+            alEditar = { controlador.abrirEditorVideo() },
+            alSubirTalCual = { controlador.subirVideoSinEditar() },
+            alCancelar = { controlador.cancelarFlujoArchivo() }
+        )
+    }
+
+    val uriVideoEditando = estado.videoEnEdicion
+    if (uriVideoEditando != null) {
+        EditorVideoPantalla(
+            uriVideo = uriVideoEditando,
+            alConfirmar = { uriEditada -> controlador.entregarVideoEditado(uriEditada) },
+            alSubirOriginal = { controlador.subirVideoSinEditar() },
+            alCancelar = { controlador.cancelarFlujoArchivo() },
+            alMostrarError = mostrarMensaje
+        )
+    }
+
     val urlImagenMenu = estado.urlImagenParaDescargar
     if (urlImagenMenu != null) {
         MenuImagenModal(
@@ -321,6 +364,93 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
             info = infoActualizacion,
             alCerrar = { controlador.descartarAvisoActualizacion() }
         )
+    }
+
+    if (mostrarAvisoBateria && !editorVisible && infoActualizacion == null) {
+        DialogoBateriaSegundoPlano(
+            alAbrirAjustes = {
+                mostrarAvisoBateria = false
+                alcance.launch { AlmacenPreferencias.marcarAvisoBateriaMostrado(contexto) }
+                abrirAjustesBateria(contexto)
+            },
+            alDescartar = {
+                mostrarAvisoBateria = false
+                alcance.launch { AlmacenPreferencias.marcarAvisoBateriaMostrado(contexto) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DialogoBateriaSegundoPlano(
+    alAbrirAjustes: () -> Unit,
+    alDescartar: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = alDescartar,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        title = {
+            Text(
+                text = stringResource(R.string.bateria_titulo),
+                style = MaterialTheme.typography.titleLarge
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(R.string.bateria_mensaje),
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = alAbrirAjustes,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier.testTag("boton_bateria_ajustes")
+            ) {
+                Text(stringResource(R.string.bateria_boton_ajustes))
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = alDescartar,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.testTag("boton_bateria_ahora_no")
+            ) {
+                Text(
+                    text = stringResource(R.string.bateria_boton_ahora_no),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+    )
+}
+
+private fun abrirAjustesBateria(contexto: Context) {
+    val intentoLista = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val abierto = runCatching {
+        contexto.startActivity(intentoLista)
+        true
+    }.getOrDefault(false)
+
+    if (!abierto) {
+        runCatching {
+            val intentoDetalles = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", contexto.packageName, null)
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            contexto.startActivity(intentoDetalles)
+        }
     }
 }
 
