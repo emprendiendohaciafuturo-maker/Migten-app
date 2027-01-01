@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
@@ -15,7 +16,6 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.ExifInterface
 import android.net.Uri
-import android.graphics.Color as AndroidColor
 import androidx.core.content.FileProvider
 import com.example.R
 import java.io.File
@@ -58,7 +58,10 @@ data class RectNormalizado(
     val arriba: Float = 0f,
     val der: Float = 1f,
     val abajo: Float = 1f
-)
+) {
+    val ancho: Float get() = (der - izq).coerceAtLeast(0.01f)
+    val alto: Float get() = (abajo - arriba).coerceAtLeast(0.01f)
+}
 
 enum class PuntoArrastre {
     NINGUNO,
@@ -92,6 +95,15 @@ data class ImagenSuperpuesta(
     val escala: Float = 0.35f
 )
 
+data class TextoImagen(
+    val id: Int,
+    val texto: String = "",
+    val colorArgb: Int = AndroidColor.WHITE,
+    val escala: Float = 1.0f,
+    val centroX: Float = 0.5f,
+    val centroY: Float = 0.5f
+)
+
 data class EstadoEdicionImagen(
     val rotacionGrados: Int = 0,
     val voltearHorizontal: Boolean = false,
@@ -99,11 +111,7 @@ data class EstadoEdicionImagen(
     val proporcion: ProporcionRecorte = ProporcionRecorte.LIBRE,
     val recorte: RectNormalizado = RectNormalizado(),
     val efecto: EfectoImagen = EfectoImagen.ORIGINAL,
-    val textoSuperpuesto: String = "",
-    val colorTextoArgb: Int = AndroidColor.WHITE,
-    val escalaTexto: Float = 1.0f,
-    val centroTextoX: Float = 0.5f,
-    val centroTextoY: Float = 0.5f,
+    val textos: List<TextoImagen> = emptyList(),
     val trazosLibres: List<TrazoLibre> = emptyList(),
     val trazosPixelados: List<TrazoPixelado> = emptyList(),
     val imagenSuperpuesta: ImagenSuperpuesta? = null
@@ -158,6 +166,37 @@ object MotorEditorImagen {
         0xFF43A047.toInt()
     )
 
+    private val desplazamientosVerticales = listOf(0.50f, 0.30f, 0.70f, 0.22f, 0.78f)
+
+    fun crearTextoImagenInicial(
+        id: Int,
+        cantidadExistente: Int,
+        recorte: RectNormalizado,
+        textoInicial: String
+    ): TextoImagen {
+        val factorY = desplazamientosVerticales[cantidadExistente % desplazamientosVerticales.size]
+        val cx = (recorte.izq + recorte.ancho * 0.5f).coerceIn(0.05f, 0.95f)
+        val cy = (recorte.arriba + recorte.alto * factorY).coerceIn(0.05f, 0.95f)
+        return TextoImagen(
+            id = id,
+            texto = textoInicial,
+            colorArgb = AndroidColor.WHITE,
+            escala = 1.0f,
+            centroX = cx,
+            centroY = cy
+        )
+    }
+
+    fun mapearViewportAImagenNorm(
+        vx: Float,
+        vy: Float,
+        recorte: RectNormalizado
+    ): PuntoNormalizado {
+        val nx = (recorte.izq + vx.coerceIn(0f, 1f) * recorte.ancho).coerceIn(0f, 1f)
+        val ny = (recorte.arriba + vy.coerceIn(0f, 1f) * recorte.alto).coerceIn(0f, 1f)
+        return PuntoNormalizado(nx, ny)
+    }
+
     fun calcularTamanoTexto(ancho: Float, alto: Float, escalaTexto: Float): Float {
         return min(ancho, alto) * 0.065f * escalaTexto.coerceIn(0.6f, 2.2f)
     }
@@ -171,6 +210,62 @@ object MotorEditorImagen {
         val x = centroXNorm.coerceIn(0.05f, 0.95f) * ancho
         val y = centroYNorm.coerceIn(0.05f, 0.95f) * alto
         return x to y
+    }
+
+    fun calcularCajaTextoImagen(
+        capa: TextoImagen,
+        anchoCompleto: Float,
+        altoCompleto: Float
+    ): RectF? {
+        val texto = capa.texto.trim()
+        if (texto.isEmpty()) return null
+        val tamTexto = calcularTamanoTexto(anchoCompleto, altoCompleto, capa.escala)
+        val pincel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = tamTexto
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val (cx, cy) = calcularCentroTextoPixel(
+            capa.centroX,
+            capa.centroY,
+            anchoCompleto,
+            altoCompleto
+        )
+        val lineas = texto.split('\n')
+        val metricas = pincel.fontMetrics
+        val altoLinea = (metricas.descent - metricas.ascent) * 1.12f
+        val altoBloque = altoLinea * lineas.size
+        val maxAnchoLinea = lineas.maxOfOrNull { pincel.measureText(it) } ?: 0f
+        val padH = tamTexto * 0.42f
+        val padV = tamTexto * 0.24f
+        return RectF(
+            cx - maxAnchoLinea / 2f - padH,
+            cy - altoBloque / 2f - padV,
+            cx + maxAnchoLinea / 2f + padH,
+            cy + altoBloque / 2f + padV
+        )
+    }
+
+    fun encontrarTextoEnPunto(
+        textos: List<TextoImagen>,
+        pxCompleto: Float,
+        pyCompleto: Float,
+        anchoCompleto: Float,
+        altoCompleto: Float,
+        margenExtraPx: Float = 16f
+    ): TextoImagen? {
+        for (capa in textos.asReversed()) {
+            val caja = calcularCajaTextoImagen(capa, anchoCompleto, altoCompleto) ?: continue
+            val expandida = RectF(
+                caja.left - margenExtraPx,
+                caja.top - margenExtraPx,
+                caja.right + margenExtraPx,
+                caja.bottom + margenExtraPx
+            )
+            if (expandida.contains(pxCompleto, pyCompleto)) {
+                return capa
+            }
+        }
+        return null
     }
 
     fun calcularRectImagenSuperpuesta(
@@ -353,12 +448,8 @@ object MotorEditorImagen {
         val matriz = Matrix().apply {
             val sx = if (voltearHorizontal) -1f else 1f
             val sy = if (voltearVertical) -1f else 1f
-            if (sx != 1f || sy != 1f) {
-                postScale(sx, sy)
-            }
-            if (rotNorm != 0) {
-                postRotate(rotNorm.toFloat())
-            }
+            if (sx != 1f || sy != 1f) postScale(sx, sy)
+            if (rotNorm != 0) postRotate(rotNorm.toFloat())
         }
         return runCatching {
             Bitmap.createBitmap(origen, 0, 0, origen.width, origen.height, matriz, true)
@@ -386,11 +477,6 @@ object MotorEditorImagen {
         return resultado
     }
 
-    /**
-     * Renderizado unificado usado tanto en la vista previa como en la exportación final,
-     * garantizando posición, tamaño y fondo idénticos para texto, imagen superpuesta,
-     * trazos libres y pixelado.
-     */
     fun renderizarCapasEnCanvas(
         canvas: Canvas,
         ancho: Float,
@@ -403,7 +489,6 @@ object MotorEditorImagen {
     ) {
         val minDim = min(ancho, alto)
 
-        // 1. Pixelado con mosaico real mediante BitmapShader
         val todosPixelados = if (trazoPixeladoActivo != null) {
             estado.trazosPixelados + trazoPixeladoActivo
         } else {
@@ -432,12 +517,10 @@ object MotorEditorImagen {
             todosPixelados.forEach { trazo ->
                 if (trazo.puntos.isEmpty()) return@forEach
                 pincelPixel.strokeWidth = max(6f, trazo.grosorNorm * minDim)
-                val ruta = construirRuta(trazo.puntos, ancho, alto)
-                canvas.drawPath(ruta, pincelPixel)
+                canvas.drawPath(construirRuta(trazo.puntos, ancho, alto), pincelPixel)
             }
         }
 
-        // 2. Dibujo libre
         val todosLibres = if (trazoLibreActivo != null) {
             estado.trazosLibres + trazoLibreActivo
         } else {
@@ -453,12 +536,10 @@ object MotorEditorImagen {
                 if (trazo.puntos.isEmpty()) return@forEach
                 pincel.color = trazo.colorArgb
                 pincel.strokeWidth = max(2f, trazo.grosorNorm * minDim)
-                val ruta = construirRuta(trazo.puntos, ancho, alto)
-                canvas.drawPath(ruta, pincel)
+                canvas.drawPath(construirRuta(trazo.puntos, ancho, alto), pincel)
             }
         }
 
-        // 3. Imagen superpuesta
         val capaImg = estado.imagenSuperpuesta
         if (capaImg != null && bitmapSuperpuesto != null) {
             val rect = calcularRectImagenSuperpuesta(
@@ -472,12 +553,12 @@ object MotorEditorImagen {
             canvas.drawBitmap(bitmapSuperpuesto, null, rect, pincelImg)
         }
 
-        // 4. Texto centrado exactamente en (centroTextoX, centroTextoY) con métricas reales
-        val texto = estado.textoSuperpuesto.trim()
-        if (texto.isNotEmpty()) {
-            val tamTexto = calcularTamanoTexto(ancho, alto, estado.escalaTexto)
+        estado.textos.forEach { capa ->
+            val texto = capa.texto.trim()
+            if (texto.isEmpty()) return@forEach
+            val tamTexto = calcularTamanoTexto(ancho, alto, capa.escala)
             val pincelTexto = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = estado.colorTextoArgb
+                color = capa.colorArgb
                 textSize = tamTexto
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
@@ -488,12 +569,7 @@ object MotorEditorImagen {
                     AndroidColor.argb(180, 0, 0, 0)
                 )
             }
-            val (cx, cy) = calcularCentroTextoPixel(
-                estado.centroTextoX,
-                estado.centroTextoY,
-                ancho,
-                alto
-            )
+            val (cx, cy) = calcularCentroTextoPixel(capa.centroX, capa.centroY, ancho, alto)
             val lineas = texto.split('\n')
             val metricas = pincelTexto.fontMetrics
             val altoLinea = (metricas.descent - metricas.ascent) * 1.12f
@@ -510,7 +586,7 @@ object MotorEditorImagen {
             )
             val radioFondo = tamTexto * 0.30f
             val pincelFondo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (estado.colorTextoArgb == AndroidColor.BLACK) {
+                color = if (capa.colorArgb == AndroidColor.BLACK) {
                     AndroidColor.argb(175, 255, 255, 255)
                 } else {
                     AndroidColor.argb(135, 0, 0, 0)
@@ -522,8 +598,7 @@ object MotorEditorImagen {
             val inicioCentroY = cy - altoBloque / 2f + altoLinea / 2f
             val correccionCentro = -(metricas.ascent + metricas.descent) / 2f
             lineas.forEachIndexed { idx, linea ->
-                val yBase = inicioCentroY + idx * altoLinea + correccionCentro
-                canvas.drawText(linea, cx, yBase, pincelTexto)
+                canvas.drawText(linea, cx, inicioCentroY + idx * altoLinea + correccionCentro, pincelTexto)
             }
         }
     }
@@ -641,9 +716,9 @@ object MotorEditorImagen {
                 .coerceIn(0, lienzoCompleto.width - 1)
             val y = (estado.recorte.arriba * lienzoCompleto.height).roundToInt()
                 .coerceIn(0, lienzoCompleto.height - 1)
-            val w = ((estado.recorte.der - estado.recorte.izq) * lienzoCompleto.width).roundToInt()
+            val w = (estado.recorte.ancho * lienzoCompleto.width).roundToInt()
                 .coerceIn(1, lienzoCompleto.width - x)
-            val h = ((estado.recorte.abajo - estado.recorte.arriba) * lienzoCompleto.height).roundToInt()
+            val h = (estado.recorte.alto * lienzoCompleto.height).roundToInt()
                 .coerceIn(1, lienzoCompleto.height - y)
 
             val finalBitmap = Bitmap.createBitmap(lienzoCompleto, x, y, w, h)

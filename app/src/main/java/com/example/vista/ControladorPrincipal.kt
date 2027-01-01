@@ -50,6 +50,7 @@ data class EstadoInterfaz(
     val imagenEnEdicion: Uri? = null,
     val videoPendienteElegirEdicion: Uri? = null,
     val videoEnEdicion: Uri? = null,
+    val audioParaConvertir: Uri? = null,
     val urlImagenParaDescargar: String? = null,
     val actualizacionDisponible: InfoActualizacion? = null
 )
@@ -311,7 +312,8 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
                 imagenPendienteElegirEdicion = null,
                 imagenEnEdicion = null,
                 videoPendienteElegirEdicion = null,
-                videoEnEdicion = null
+                videoEnEdicion = null,
+                audioParaConvertir = null
             )
         }
     }
@@ -335,7 +337,8 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
                 it.copy(
                     solicitudArchivo = null,
                     imagenPendienteElegirEdicion = null,
-                    videoPendienteElegirEdicion = uris[0]
+                    videoPendienteElegirEdicion = uris[0],
+                    audioParaConvertir = null
                 )
             }
         } else {
@@ -389,6 +392,23 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
         entregarArchivosDirectos(arrayOf(uriEditada))
     }
 
+    fun iniciarConversionAudio(uriAudio: Uri) {
+        _estado.update {
+            it.copy(
+                solicitudArchivo = null,
+                imagenPendienteElegirEdicion = null,
+                imagenEnEdicion = null,
+                videoPendienteElegirEdicion = null,
+                videoEnEdicion = null,
+                audioParaConvertir = uriAudio
+            )
+        }
+    }
+
+    fun entregarAudioComoVideo(uriMp4: Uri) {
+        entregarArchivosDirectos(arrayOf(uriMp4))
+    }
+
     private fun entregarArchivosDirectos(uris: Array<Uri>) {
         callbackArchivoPendiente?.onReceiveValue(uris)
         callbackArchivoPendiente = null
@@ -398,7 +418,8 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
                 imagenPendienteElegirEdicion = null,
                 imagenEnEdicion = null,
                 videoPendienteElegirEdicion = null,
-                videoEnEdicion = null
+                videoEnEdicion = null,
+                audioParaConvertir = null
             )
         }
     }
@@ -412,7 +433,8 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
                 imagenPendienteElegirEdicion = null,
                 imagenEnEdicion = null,
                 videoPendienteElegirEdicion = null,
-                videoEnEdicion = null
+                videoEnEdicion = null,
+                audioParaConvertir = null
             )
         }
     }

@@ -215,7 +215,9 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
         }
     }
 
-    val editorVisible = estado.imagenEnEdicion != null || estado.videoEnEdicion != null
+    val editorVisible = estado.imagenEnEdicion != null ||
+        estado.videoEnEdicion != null ||
+        estado.audioParaConvertir != null
     BackHandler(
         enabled = !editorVisible && estado.estadoCarga == EstadoCarga.MostrandoWeb && estado.puedeVolver
     ) {
@@ -297,6 +299,7 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
         SelectorArchivoModal(
             solicitud = solicitudActiva,
             alSeleccionar = { uris -> controlador.procesarArchivosSeleccionados(uris) },
+            alElegirAudioComoVideo = { uriAudio -> controlador.iniciarConversionAudio(uriAudio) },
             alCancelar = { controlador.cancelarFlujoArchivo() },
             alMostrarMensaje = mostrarMensaje
         )
@@ -334,6 +337,16 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
             uriVideo = uriVideoEditando,
             alConfirmar = { uriEditada -> controlador.entregarVideoEditado(uriEditada) },
             alSubirOriginal = { controlador.subirVideoSinEditar() },
+            alCancelar = { controlador.cancelarFlujoArchivo() },
+            alMostrarError = mostrarMensaje
+        )
+    }
+
+    val uriAudioConvirtiendo = estado.audioParaConvertir
+    if (uriAudioConvirtiendo != null) {
+        AudioAVideoPantalla(
+            uriAudio = uriAudioConvirtiendo,
+            alConfirmar = { uriMp4 -> controlador.entregarAudioComoVideo(uriMp4) },
             alCancelar = { controlador.cancelarFlujoArchivo() },
             alMostrarError = mostrarMensaje
         )

@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -288,6 +289,8 @@ fun EditorVideoPantalla(
     val textosRef = rememberUpdatedState(textos)
     val seleccionadoIdRef = rememberUpdatedState(textoSeleccionadoId)
     val herramientaRef = rememberUpdatedState(herramienta)
+    val posicionActualRef = rememberUpdatedState(posicionActualMs)
+    val textoPorDefecto = stringResource(R.string.video_texto_por_defecto)
 
     val actualizarTextoSeleccionado: ((TextoVideo) -> TextoVideo) -> Unit = { transform ->
         val idSel = textoSeleccionadoId
@@ -463,6 +466,35 @@ fun EditorVideoPantalla(
                             .size(width = frameWDp, height = frameHDp)
                             .clipToBounds()
                             .pointerInput(geometria.frameW, geometria.frameH) {
+                                detectTapGestures { punto ->
+                                    val visibles = textosRef.value.filter {
+                                        MotorEditorVideo.estaTextoVisible(it, posicionActualRef.value)
+                                    }
+                                    val elegido = MotorEditorVideo.encontrarTextoVideoEnPunto(
+                                        textos = visibles,
+                                        px = punto.x,
+                                        py = punto.y,
+                                        ancho = geometria.frameW,
+                                        alto = geometria.frameH
+                                    ) ?: if (herramientaRef.value == HerramientaVideo.TEXTO) {
+                                        val sel = textosRef.value.firstOrNull { it.id == seleccionadoIdRef.value }
+                                        if (sel != null) {
+                                            MotorEditorVideo.encontrarTextoVideoEnPunto(
+                                                textos = listOf(sel),
+                                                px = punto.x,
+                                                py = punto.y,
+                                                ancho = geometria.frameW,
+                                                alto = geometria.frameH
+                                            )
+                                        } else null
+                                    } else null
+                                    if (elegido != null) {
+                                        textoSeleccionadoId = elegido.id
+                                        herramienta = HerramientaVideo.TEXTO
+                                    }
+                                }
+                            }
+                            .pointerInput(geometria.frameW, geometria.frameH) {
                                 detectDragGestures { cambio, arrastre ->
                                     if (herramientaRef.value != HerramientaVideo.TEXTO) return@detectDragGestures
                                     val idSel = seleccionadoIdRef.value ?: return@detectDragGestures
@@ -587,7 +619,13 @@ fun EditorVideoPantalla(
                         if (cantTextos > 0) add("$cantTextos ${stringResource(R.string.editor_tab_texto)}")
                     }.joinToString(" · ")
 
-                    if (etiquetaAjustes.isNotEmpty()) {
+                    val etiquetaSuperior = if (herramienta == HerramientaVideo.TEXTO) {
+                        stringResource(R.string.editor_pista_texto)
+                    } else {
+                        etiquetaAjustes
+                    }
+
+                    if (etiquetaSuperior.isNotEmpty()) {
                         Surface(
                             color = Color.Black.copy(alpha = 0.65f),
                             shape = RoundedCornerShape(10.dp),
@@ -596,7 +634,7 @@ fun EditorVideoPantalla(
                                 .padding(top = 6.dp)
                         ) {
                             Text(
-                                text = etiquetaAjustes,
+                                text = etiquetaSuperior,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color.White,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -717,15 +755,29 @@ fun EditorVideoPantalla(
                             HerramientaVideo.TEXTO -> PanelTextoVideo(
                                 textos = textos,
                                 textoSeleccionadoId = textoSeleccionadoId,
-                                duracionMs = max(duracionMs, finMs),
+                                inicioTotalMs = inicioMs,
+                                finTotalMs = max(inicioMs + 1000L, if (finMs > inicioMs) finMs else duracionMs),
                                 posicionActualMs = posicionActualMs,
+                                reproduciendo = reproduciendo,
+                                alAlternarPlay = { reproduciendo = !reproduciendo },
+                                alBuscarTiempo = { destinoMs ->
+                                    val clamped = destinoMs.coerceIn(
+                                        inicioMs.coerceAtLeast(0L),
+                                        max(inicioMs, if (finMs > inicioMs) finMs else duracionMs)
+                                    )
+                                    exoPlayer.seekTo(clamped)
+                                    posicionActualMs = clamped
+                                },
                                 alAgregar = {
+                                    val limiteFin = max(inicioMs + 1000L, if (finMs > inicioMs) finMs else duracionMs)
                                     val nuevo = MotorEditorVideo.crearTextoVideoInicial(
                                         id = siguienteIdTexto,
                                         posicionActualMs = posicionActualMs,
                                         inicioPermitidoMs = inicioMs,
-                                        finPermitidoMs = finMs,
-                                        duracionTotalMs = max(duracionMs, finMs)
+                                        finPermitidoMs = limiteFin,
+                                        duracionTotalMs = max(duracionMs, limiteFin),
+                                        indiceExistente = textos.size,
+                                        textoInicial = textoPorDefecto
                                     )
                                     siguienteIdTexto++
                                     textos = textos + nuevo
@@ -749,12 +801,8 @@ fun EditorVideoPantalla(
                                 alCambiarEscala = { escala ->
                                     actualizarTextoSeleccionado { it.copy(escala = escala) }
                                 },
-                                alCambiarRango = { ini, fin ->
-                                    actualizarTextoSeleccionado { it.copy(inicioMs = ini, finMs = fin) }
-                                },
-                                alFinalizarRango = { ini ->
-                                    exoPlayer.seekTo(ini)
-                                    posicionActualMs = ini
+                                alActualizarRango = { id, ini, fin ->
+                                    textos = textos.map { if (it.id == id) it.copy(inicioMs = ini, finMs = fin) else it }
                                 },
                                 alQuitar = {
                                     val idSel = textoSeleccionadoId
@@ -935,15 +983,18 @@ private fun PanelFormatoVideo(
 private fun PanelTextoVideo(
     textos: List<TextoVideo>,
     textoSeleccionadoId: Int?,
-    duracionMs: Long,
+    inicioTotalMs: Long,
+    finTotalMs: Long,
     posicionActualMs: Long,
+    reproduciendo: Boolean,
+    alAlternarPlay: () -> Unit,
+    alBuscarTiempo: (Long) -> Unit,
     alAgregar: () -> Unit,
     alSeleccionar: (Int) -> Unit,
     alCambiarTexto: (String) -> Unit,
     alCambiarColor: (Int) -> Unit,
     alCambiarEscala: (Float) -> Unit,
-    alCambiarRango: (Long, Long) -> Unit,
-    alFinalizarRango: (Long) -> Unit,
+    alActualizarRango: (id: Int, nuevoInicioMs: Long, nuevoFinMs: Long) -> Unit,
     alQuitar: () -> Unit
 ) {
     val sel = textos.firstOrNull { it.id == textoSeleccionadoId }
@@ -951,13 +1002,11 @@ private fun PanelTextoVideo(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Button(
@@ -968,25 +1017,32 @@ private fun PanelTextoVideo(
                     .testTag("video_texto_agregar")
             ) {
                 Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(stringResource(R.string.video_texto_agregar))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.video_texto_agregar_en, formatearTiempoMs(posicionActualMs)))
             }
-            textos.forEachIndexed { indice, capa ->
-                val etiqueta = capa.texto.trim().take(12).ifEmpty {
-                    stringResource(R.string.video_texto_etiqueta_item, indice + 1)
-                }
-                FilterChip(
-                    selected = capa.id == textoSeleccionadoId,
-                    onClick = { alSeleccionar(capa.id) },
-                    label = { Text(etiqueta) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier.testTag("video_texto_chip_${capa.id}")
+            IconButton(
+                onClick = alAlternarPlay,
+                modifier = Modifier.testTag("video_texto_play_pause")
+            ) {
+                Icon(
+                    imageVector = if (reproduciendo) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    contentDescription = stringResource(
+                        if (reproduciendo) R.string.video_editor_pausar else R.string.video_editor_reproducir
+                    )
                 )
             }
         }
+
+        LineaTiempoTexto(
+            textos = textos,
+            textoSeleccionadoId = textoSeleccionadoId,
+            inicioTotalMs = inicioTotalMs,
+            finTotalMs = finTotalMs,
+            posicionActualMs = posicionActualMs,
+            alBuscarTiempo = alBuscarTiempo,
+            alSeleccionarTexto = alSeleccionar,
+            alActualizarRango = alActualizarRango
+        )
 
         if (sel == null) {
             Text(
@@ -995,6 +1051,30 @@ private fun PanelTextoVideo(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
+            val durSeg = ((sel.finMs - sel.inicioMs).coerceAtLeast(0L) / 1000.0).roundToLong().coerceAtLeast(1L)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.video_texto_tiempo,
+                        formatearTiempoMs(sel.inicioMs),
+                        formatearTiempoMs(sel.finMs),
+                        durSeg
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (sel.texto.isNotBlank() && !MotorEditorVideo.estaTextoVisible(sel, posicionActualMs)) {
+                    Text(
+                        text = stringResource(R.string.video_texto_fuera_rango),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             OutlinedTextField(
                 value = sel.texto,
                 onValueChange = alCambiarTexto,
@@ -1059,54 +1139,6 @@ private fun PanelTextoVideo(
                     modifier = Modifier.weight(1f)
                 )
             }
-            val durSeg = ((sel.finMs - sel.inicioMs).coerceAtLeast(0L) / 1000.0).roundToLong().coerceAtLeast(1L)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = stringResource(
-                        R.string.video_texto_tiempo,
-                        formatearTiempoMs(sel.inicioMs),
-                        formatearTiempoMs(sel.finMs),
-                        durSeg
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                if (sel.texto.isNotBlank() && !MotorEditorVideo.estaTextoVisible(sel, posicionActualMs)) {
-                    Text(
-                        text = stringResource(R.string.video_texto_fuera_rango),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            if (duracionMs > DURACION_MIN_TEXTO_VIDEO_MS) {
-                val maxF = duracionMs.toFloat()
-                RangeSlider(
-                    value = sel.inicioMs.toFloat().coerceIn(0f, maxF)..sel.finMs.toFloat().coerceIn(0f, maxF),
-                    onValueChange = { nuevo ->
-                        val (ini, fin) = MotorEditorVideo.normalizarRangoTexto(
-                            nuevo.start.toLong(),
-                            nuevo.endInclusive.toLong(),
-                            duracionMs
-                        )
-                        alCambiarRango(ini, fin)
-                    },
-                    onValueChangeFinished = { alFinalizarRango(sel.inicioMs) },
-                    valueRange = 0f..maxF,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("video_texto_rango_tiempo")
-                )
-            }
-            Text(
-                text = stringResource(R.string.video_texto_ayuda),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

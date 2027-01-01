@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
@@ -64,6 +65,7 @@ private enum class AccionCamaraPendiente {
 fun SelectorArchivoModal(
     solicitud: SolicitudArchivo,
     alSeleccionar: (Array<Uri>) -> Unit,
+    alElegirAudioComoVideo: ((Uri) -> Unit)? = null,
     alCancelar: () -> Unit,
     alMostrarMensaje: (String) -> Unit
 ) {
@@ -149,6 +151,14 @@ fun SelectorArchivoModal(
         }
     }
 
+    val lanzadorAudioComoVideo = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            alElegirAudioComoVideo?.invoke(uri)
+        }
+    }
+
     val (aceptaImagenes, aceptaVideos) = remember(solicitud.tiposAceptados) {
         resolverTiposMultimedia(solicitud.tiposAceptados)
     }
@@ -229,6 +239,16 @@ fun SelectorArchivoModal(
                     }
                 }
             )
+
+            if (aceptaVideos && alElegirAudioComoVideo != null) {
+                OpcionSelectorModal(
+                    icono = Icons.Outlined.GraphicEq,
+                    titulo = stringResource(R.string.opcion_audio_como_video),
+                    descripcion = stringResource(R.string.opcion_audio_como_video_desc),
+                    etiquetaPrueba = "opcion_audio_como_video",
+                    alPulsar = { lanzadorAudioComoVideo.launch("audio/*") }
+                )
+            }
         }
     }
 }

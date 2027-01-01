@@ -106,12 +106,16 @@ object MotorEditorVideo {
         return ini to fin
     }
 
+    private val posicionesYEscalonadas = floatArrayOf(0.50f, 0.30f, 0.70f, 0.22f, 0.78f)
+
     fun crearTextoVideoInicial(
         id: Int,
         posicionActualMs: Long,
         inicioPermitidoMs: Long,
         finPermitidoMs: Long,
-        duracionTotalMs: Long
+        duracionTotalMs: Long,
+        indiceExistente: Int = 0,
+        textoInicial: String = ""
     ): TextoVideo {
         val durMax = max(duracionTotalMs, finPermitidoMs)
         val inicioBase = posicionActualMs.coerceIn(
@@ -121,16 +125,90 @@ object MotorEditorVideo {
         val durDeseada = 3000L
         val finDeseado = minOf(inicioBase + durDeseada, max(inicioBase + DURACION_MIN_TEXTO_VIDEO_MS, finPermitidoMs))
         val (ini, fin) = normalizarRangoTexto(inicioBase, finDeseado, durMax)
+        val centroY = posicionesYEscalonadas[indiceExistente.coerceAtLeast(0) % posicionesYEscalonadas.size]
         return TextoVideo(
             id = id,
-            texto = "",
+            texto = textoInicial,
             colorArgb = AndroidColor.WHITE,
             escala = 1.0f,
             centroX = 0.5f,
-            centroY = 0.5f,
+            centroY = centroY,
             inicioMs = ini,
             finMs = fin
         )
+    }
+
+    fun encontrarTextoVideoEnPunto(
+        textos: List<TextoVideo>,
+        px: Float,
+        py: Float,
+        ancho: Float,
+        alto: Float,
+        margenExtraPx: Float = 16f
+    ): TextoVideo? {
+        return textos.asReversed().firstOrNull { capa ->
+            val caja = calcularCajaTextoNormalizada(capa, ancho, alto) ?: return@firstOrNull false
+            px in (caja.left - margenExtraPx)..(caja.right + margenExtraPx) &&
+                py in (caja.top - margenExtraPx)..(caja.bottom + margenExtraPx)
+        }
+    }
+
+    fun tiempoAPosicionNorm(
+        tiempoMs: Long,
+        inicioTotalMs: Long,
+        finTotalMs: Long
+    ): Float {
+        val span = (finTotalMs - inicioTotalMs).coerceAtLeast(1L).toFloat()
+        return ((tiempoMs - inicioTotalMs).toFloat() / span).coerceIn(0f, 1f)
+    }
+
+    fun posicionNormATiempo(
+        fraccion: Float,
+        inicioTotalMs: Long,
+        finTotalMs: Long
+    ): Long {
+        val safeFin = max(inicioTotalMs, finTotalMs)
+        val span = (safeFin - inicioTotalMs).coerceAtLeast(0L)
+        return inicioTotalMs + (span * fraccion.coerceIn(0f, 1f)).toLong()
+    }
+
+    fun desplazarBloqueTiempo(
+        inicioMs: Long,
+        finMs: Long,
+        deltaMs: Long,
+        minTotalMs: Long,
+        maxTotalMs: Long
+    ): Pair<Long, Long> {
+        val spanTotal = (maxTotalMs - minTotalMs).coerceAtLeast(0L)
+        val duracion = (finMs - inicioMs).coerceIn(minOf(DURACION_MIN_TEXTO_VIDEO_MS, spanTotal), spanTotal)
+        val nuevoInicio = (inicioMs + deltaMs).coerceIn(minTotalMs, (maxTotalMs - duracion).coerceAtLeast(minTotalMs))
+        return nuevoInicio to (nuevoInicio + duracion).coerceAtMost(maxTotalMs)
+    }
+
+    fun redimensionarInicioBloque(
+        nuevoInicioMs: Long,
+        finMs: Long,
+        minTotalMs: Long,
+        maxTotalMs: Long
+    ): Pair<Long, Long> {
+        val spanTotal = (maxTotalMs - minTotalMs).coerceAtLeast(0L)
+        val minDur = minOf(DURACION_MIN_TEXTO_VIDEO_MS, spanTotal)
+        val finSeguro = finMs.coerceIn(minTotalMs + minDur, maxTotalMs)
+        val iniSeguro = nuevoInicioMs.coerceIn(minTotalMs, (finSeguro - minDur).coerceAtLeast(minTotalMs))
+        return iniSeguro to finSeguro
+    }
+
+    fun redimensionarFinBloque(
+        inicioMs: Long,
+        nuevoFinMs: Long,
+        minTotalMs: Long,
+        maxTotalMs: Long
+    ): Pair<Long, Long> {
+        val spanTotal = (maxTotalMs - minTotalMs).coerceAtLeast(0L)
+        val minDur = minOf(DURACION_MIN_TEXTO_VIDEO_MS, spanTotal)
+        val iniSeguro = inicioMs.coerceIn(minTotalMs, (maxTotalMs - minDur).coerceAtLeast(minTotalMs))
+        val finSeguro = nuevoFinMs.coerceIn((iniSeguro + minDur).coerceAtMost(maxTotalMs), maxTotalMs)
+        return iniSeguro to finSeguro
     }
 
     fun calcularTamanoOverlaySeguro(

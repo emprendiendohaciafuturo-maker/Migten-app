@@ -132,7 +132,7 @@ class ExampleRobolectricTest {
         val e1 = historial.actual.copy(rotacionGrados = 90)
         val e2 = e1.copy(voltearHorizontal = true)
         val e3 = e2.copy(voltearVertical = true)
-        val e4 = e3.copy(textoSuperpuesto = "Hola")
+        val e4 = e3.copy(textos = listOf(com.example.vista.TextoImagen(id = 1, texto = "Hola")))
 
         historial.registrar(e1)
         historial.registrar(e2)
@@ -269,5 +269,98 @@ class ExampleRobolectricTest {
         assertEquals(6000L, nuevo.finMs)
         assertEquals(0.5f, nuevo.centroX, 0.001f)
         assertEquals(0.5f, nuevo.centroY, 0.001f)
+    }
+
+    @Test
+    fun multitextoImagenYMapeoRecorte() {
+        val recorte = com.example.vista.RectNormalizado(izq = 0.2f, arriba = 0.1f, der = 0.8f, abajo = 0.9f)
+        val t1 = com.example.vista.MotorEditorImagen.crearTextoImagenInicial(
+            id = 1,
+            cantidadExistente = 0,
+            recorte = recorte,
+            textoInicial = "Texto"
+        )
+        val t2 = com.example.vista.MotorEditorImagen.crearTextoImagenInicial(
+            id = 2,
+            cantidadExistente = 1,
+            recorte = recorte,
+            textoInicial = "Texto"
+        )
+        assertEquals("Texto", t1.texto)
+        assertTrue(t1.centroX in recorte.izq..recorte.der)
+        assertTrue(t1.centroY in recorte.arriba..recorte.abajo)
+        assertTrue(t1.centroY != t2.centroY)
+
+        val centro = com.example.vista.MotorEditorImagen.mapearViewportAImagenNorm(
+            vx = 0.5f,
+            vy = 0.5f,
+            recorte = recorte
+        )
+        assertEquals(0.5f, centro.x, 0.001f)
+        assertEquals(0.5f, centro.y, 0.001f)
+
+        val origen = com.example.vista.MotorEditorImagen.mapearViewportAImagenNorm(
+            vx = 0f,
+            vy = 0f,
+            recorte = recorte
+        )
+        assertEquals(0.2f, origen.x, 0.001f)
+        assertEquals(0.1f, origen.y, 0.001f)
+
+        val esquina = com.example.vista.MotorEditorImagen.mapearViewportAImagenNorm(
+            vx = 1f,
+            vy = 1f,
+            recorte = recorte
+        )
+        assertEquals(0.8f, esquina.x, 0.001f)
+        assertEquals(0.9f, esquina.y, 0.001f)
+    }
+
+    @Test
+    fun lineaTiempoVisualMatematicas() {
+        assertEquals(0.25f, com.example.vista.MotorEditorVideo.tiempoAPosicionNorm(2500L, 0L, 10000L), 0.001f)
+        assertEquals(0.5f, com.example.vista.MotorEditorVideo.tiempoAPosicionNorm(6000L, 2000L, 10000L), 0.001f)
+        assertEquals(6000L, com.example.vista.MotorEditorVideo.posicionNormATiempo(0.5f, 2000L, 10000L))
+
+        val (movIni, movFin) = com.example.vista.MotorEditorVideo.desplazarBloqueTiempo(
+            inicioMs = 2000L,
+            finMs = 5000L,
+            deltaMs = 6000L,
+            minTotalMs = 0L,
+            maxTotalMs = 10000L
+        )
+        assertEquals(7000L, movIni)
+        assertEquals(10000L, movFin)
+
+        val (resIni, resFin) = com.example.vista.MotorEditorVideo.redimensionarInicioBloque(
+            nuevoInicioMs = 4800L,
+            finMs = 5000L,
+            minTotalMs = 0L,
+            maxTotalMs = 10000L
+        )
+        assertEquals(4000L, resIni)
+        assertEquals(5000L, resFin)
+
+        val (finIni, finFin) = com.example.vista.MotorEditorVideo.redimensionarFinBloque(
+            inicioMs = 4000L,
+            nuevoFinMs = 4200L,
+            minTotalMs = 0L,
+            maxTotalMs = 10000L
+        )
+        assertEquals(4000L, finIni)
+        assertEquals(5000L, finFin)
+    }
+
+    @Test
+    fun animacionAudioVideoDeterministaYAcotada() {
+        val barrasA = com.example.vista.MotorAudioVideo.calcularBarrasEcualizador(1.25f, cantidad = 20)
+        val barrasB = com.example.vista.MotorAudioVideo.calcularBarrasEcualizador(1.25f, cantidad = 20)
+        assertEquals(20, barrasA.size)
+        assertEquals(barrasA, barrasB)
+        assertTrue(barrasA.all { it in 0.1f..1.0f })
+
+        val ondas = com.example.vista.MotorAudioVideo.calcularOndas(2.0f, cantidad = 3)
+        assertEquals(3, ondas.size)
+        assertTrue(ondas.all { (radio, alfa) -> radio in 0f..1f && alfa in 0f..1f })
     }
 }

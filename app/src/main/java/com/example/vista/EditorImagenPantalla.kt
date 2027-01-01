@@ -2,6 +2,9 @@ package com.example.vista
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.RectF
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -9,11 +12,11 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas as ComposeCanvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BlurOn
@@ -77,16 +81,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix as ComposeColorMatrix
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -96,7 +96,6 @@ import com.example.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.min
 
 @Composable
 fun EditorImagenPantalla(
@@ -112,6 +111,7 @@ fun EditorImagenPantalla(
     val mensajeErrorCargar = stringResource(R.string.editor_error_cargar)
     val mensajeErrorGuardar = stringResource(R.string.editor_error_guardar)
     val mensajeErrorOverlay = stringResource(R.string.editor_imagen_error_cargar)
+    val textoPorDefecto = stringResource(R.string.editor_texto_por_defecto)
 
     var bitmapOriginal by remember(uriImagen) { mutableStateOf<Bitmap?>(null) }
     var cargando by remember(uriImagen) { mutableStateOf(true) }
@@ -122,6 +122,8 @@ fun EditorImagenPantalla(
     var revisionHistorial by remember(uriImagen) { mutableIntStateOf(0) }
 
     var herramientaActiva by remember { mutableStateOf(HerramientaEditor.RECORTAR) }
+    var textoSeleccionadoId by remember(uriImagen) { mutableStateOf<Int?>(null) }
+    var siguienteIdTexto by remember(uriImagen) { mutableIntStateOf(1) }
     var bitmapSuperpuesto by remember(uriImagen) { mutableStateOf<Bitmap?>(null) }
 
     var colorPincelArgb by remember { mutableIntStateOf(AndroidColor.WHITE) }
@@ -140,11 +142,17 @@ fun EditorImagenPantalla(
     val ejecutarDeshacer: () -> Unit = {
         estadoEdicion = historial.deshacer()
         revisionHistorial++
+        if (textoSeleccionadoId != null && estadoEdicion.textos.none { it.id == textoSeleccionadoId }) {
+            textoSeleccionadoId = estadoEdicion.textos.lastOrNull()?.id
+        }
     }
 
     val ejecutarRehacer: () -> Unit = {
         estadoEdicion = historial.rehacer()
         revisionHistorial++
+        if (textoSeleccionadoId != null && estadoEdicion.textos.none { it.id == textoSeleccionadoId }) {
+            textoSeleccionadoId = estadoEdicion.textos.lastOrNull()?.id
+        }
     }
 
     val puedeDeshacer = remember(revisionHistorial) { historial.puedeDeshacer }
@@ -160,9 +168,14 @@ fun EditorImagenPantalla(
                 }
                 if (bmp != null) {
                     bitmapSuperpuesto = bmp
+                    val r = estadoEdicion.recorte
                     registrarEstado(
                         estadoEdicion.copy(
-                            imagenSuperpuesta = ImagenSuperpuesta(uriTexto = uri.toString())
+                            imagenSuperpuesta = ImagenSuperpuesta(
+                                uriTexto = uri.toString(),
+                                centroX = r.izq + r.ancho * 0.5f,
+                                centroY = r.arriba + r.alto * 0.5f
+                            )
                         )
                     )
                 } else {
@@ -186,22 +199,18 @@ fun EditorImagenPantalla(
         cargando = false
     }
 
-    // Recargar bitmap superpuesto si Deshacer/Rehacer restaura otra imagen
     val uriOverlayActual = estadoEdicion.imagenSuperpuesta?.uriTexto
     LaunchedEffect(uriOverlayActual) {
         if (uriOverlayActual == null) {
             bitmapSuperpuesto = null
         } else if (bitmapSuperpuesto == null) {
-            val bmp = withContext(Dispatchers.IO) {
+            bitmapSuperpuesto = withContext(Dispatchers.IO) {
                 MotorEditorImagen.cargarBitmapEscalado(contexto, Uri.parse(uriOverlayActual), tamMax = 1024)
             }
-            bitmapSuperpuesto = bmp
         }
     }
 
-    BackHandler(enabled = !guardando) {
-        alCancelar()
-    }
+    BackHandler(enabled = !guardando) { alCancelar() }
 
     val bitmapTransformado = remember(
         bitmapOriginal,
@@ -223,17 +232,30 @@ fun EditorImagenPantalla(
         MotorEditorImagen.generarBitmapPixelado(base, estadoEdicion.efecto)
     }
 
-    val filtroCompose = remember(estadoEdicion.efecto) {
+    val filtroPaint = remember(estadoEdicion.efecto) {
         MotorEditorImagen.crearMatrizEfecto(estadoEdicion.efecto)?.let {
-            ColorFilter.colorMatrix(ComposeColorMatrix(it.array))
-        }
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(it)
+            }
+        } ?: Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     }
 
     val estadoActualRef = rememberUpdatedState(estadoEdicion)
     val herramientaRef = rememberUpdatedState(herramientaActiva)
+    val seleccionadoIdRef = rememberUpdatedState(textoSeleccionadoId)
     val colorPincelRef = rememberUpdatedState(colorPincelArgb)
     val grosorPincelRef = rememberUpdatedState(grosorPincelNorm)
     val grosorPixelRef = rememberUpdatedState(grosorPixelNorm)
+
+    val pistaModo = when (herramientaActiva) {
+        HerramientaEditor.RECORTAR -> R.string.editor_pista_recortar
+        HerramientaEditor.ROTAR -> R.string.editor_pista_rotar
+        HerramientaEditor.TEXTO -> R.string.editor_pista_texto
+        HerramientaEditor.IMAGEN -> R.string.editor_pista_imagen
+        HerramientaEditor.DIBUJO -> R.string.editor_pista_dibujo
+        HerramientaEditor.PIXELADO -> R.string.editor_pista_pixelado
+        HerramientaEditor.EFECTOS -> R.string.editor_pista_efectos
+    }
 
     Surface(
         modifier = Modifier
@@ -310,11 +332,7 @@ fun EditorImagenPantalla(
                                 )
                             }
                             guardando = false
-                            if (uriEditada != null) {
-                                alConfirmar(uriEditada)
-                            } else {
-                                alMostrarError(mensajeErrorGuardar)
-                            }
+                            if (uriEditada != null) alConfirmar(uriEditada) else alMostrarError(mensajeErrorGuardar)
                         }
                     },
                     enabled = !cargando && !guardando && bitmapTransformado != null,
@@ -334,18 +352,14 @@ fun EditorImagenPantalla(
                             color = MaterialTheme.colorScheme.onPrimary
                         )
                     } else {
-                        Icon(
-                            imageVector = Icons.Outlined.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(text = stringResource(R.string.editor_enviar))
                     }
                 }
             }
 
-            // Área de vista previa WYSIWYG
+            // Vista previa: completa en Recortar; recortada exactamente en el resto de herramientas
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
@@ -356,15 +370,25 @@ fun EditorImagenPantalla(
                 if (cargando || bitmapTransformado == null) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 } else {
-                    val ratioImagen =
+                    val mostrarRecorteVisual = herramientaActiva != HerramientaEditor.RECORTAR
+                    val rectVista = if (mostrarRecorteVisual) estadoEdicion.recorte else RectNormalizado()
+                    val ratioImagenCompleta =
                         bitmapTransformado.width.toFloat() / bitmapTransformado.height.toFloat()
+                    val ratioViewport = ratioImagenCompleta * (rectVista.ancho / rectVista.alto)
+
                     val maxW = constraints.maxWidth.toFloat()
                     val maxH = constraints.maxHeight.toFloat()
-                    val (anchoPx, altoPx) = if (maxW / maxH > ratioImagen) {
-                        (maxH * ratioImagen) to maxH
+                    val (anchoPx, altoPx) = if (maxW / maxH > ratioViewport) {
+                        (maxH * ratioViewport) to maxH
                     } else {
-                        maxW to (maxW / ratioImagen)
+                        maxW to (maxW / ratioViewport)
                     }
+                    // Escala de la imagen completa cuando se proyecta en el viewport actual
+                    val anchoCompletoPx = anchoPx / rectVista.ancho
+                    val altoCompletoPx = altoPx / rectVista.alto
+                    val offsetXCompletoPx = -rectVista.izq * anchoCompletoPx
+                    val offsetYCompletoPx = -rectVista.arriba * altoCompletoPx
+
                     val anchoDp = with(densidad) { anchoPx.toDp() }
                     val altoDp = with(densidad) { altoPx.toDp() }
                     val radioEsquinaPx = with(densidad) { 28.dp.toPx() }
@@ -374,12 +398,36 @@ fun EditorImagenPantalla(
                     Box(
                         modifier = Modifier
                             .size(width = anchoDp, height = altoDp)
-                            .pointerInput(anchoPx, altoPx, ratioImagen) {
+                            .pointerInput(anchoPx, altoPx, rectVista, mostrarRecorteVisual) {
+                                detectTapGestures { toque ->
+                                    val actual = estadoActualRef.value
+                                    val pxComp = toque.x / rectVista.ancho + rectVista.izq * anchoCompletoPx
+                                    val pyComp = toque.y / rectVista.alto + rectVista.arriba * altoCompletoPx
+                                    val pX = toque.x - offsetXCompletoPx
+                                    val pY = toque.y - offsetYCompletoPx
+                                    val tocado = MotorEditorImagen.encontrarTextoEnPunto(
+                                        textos = actual.textos,
+                                        pxCompleto = if (mostrarRecorteVisual) pX else pxComp,
+                                        pyCompleto = if (mostrarRecorteVisual) pY else pyComp,
+                                        anchoCompleto = anchoCompletoPx,
+                                        altoCompleto = altoCompletoPx,
+                                        margenExtraPx = 20f
+                                    )
+                                    if (tocado != null) {
+                                        textoSeleccionadoId = tocado.id
+                                        herramientaActiva = HerramientaEditor.TEXTO
+                                    }
+                                }
+                            }
+                            .pointerInput(anchoPx, altoPx, ratioImagenCompleta, rectVista, mostrarRecorteVisual) {
                                 detectDragGestures(
                                     onDragStart = { inicio ->
                                         val actual = estadoActualRef.value
-                                        val nx = (inicio.x / anchoPx).coerceIn(0f, 1f)
-                                        val ny = (inicio.y / altoPx).coerceIn(0f, 1f)
+                                        val pNorm = MotorEditorImagen.mapearViewportAImagenNorm(
+                                            inicio.x / anchoPx,
+                                            inicio.y / altoPx,
+                                            rectVista
+                                        )
                                         when (herramientaRef.value) {
                                             HerramientaEditor.RECORTAR -> {
                                                 val r = actual.recorte
@@ -394,19 +442,28 @@ fun EditorImagenPantalla(
                                                 )
                                                 borradorEstado = actual
                                             }
-                                            HerramientaEditor.TEXTO, HerramientaEditor.IMAGEN -> {
+                                            HerramientaEditor.TEXTO -> {
+                                                val pCompX = inicio.x - offsetXCompletoPx
+                                                val pCompY = inicio.y - offsetYCompletoPx
+                                                val tocado = MotorEditorImagen.encontrarTextoEnPunto(
+                                                    actual.textos, pCompX, pCompY, anchoCompletoPx, altoCompletoPx, 24f
+                                                )
+                                                if (tocado != null) {
+                                                    textoSeleccionadoId = tocado.id
+                                                }
                                                 borradorEstado = actual
                                             }
+                                            HerramientaEditor.IMAGEN -> borradorEstado = actual
                                             HerramientaEditor.DIBUJO -> {
                                                 trazoLibreActivo = TrazoLibre(
-                                                    puntos = listOf(PuntoNormalizado(nx, ny)),
+                                                    puntos = listOf(pNorm),
                                                     colorArgb = colorPincelRef.value,
                                                     grosorNorm = grosorPincelRef.value
                                                 )
                                             }
                                             HerramientaEditor.PIXELADO -> {
                                                 trazoPixeladoActivo = TrazoPixelado(
-                                                    puntos = listOf(PuntoNormalizado(nx, ny)),
+                                                    puntos = listOf(pNorm),
                                                     grosorNorm = grosorPixelRef.value
                                                 )
                                             }
@@ -416,8 +473,13 @@ fun EditorImagenPantalla(
                                     onDrag = { cambio, arrastre ->
                                         cambio.consume()
                                         val actual = estadoActualRef.value
-                                        val nx = (cambio.position.x / anchoPx).coerceIn(0f, 1f)
-                                        val ny = (cambio.position.y / altoPx).coerceIn(0f, 1f)
+                                        val pNorm = MotorEditorImagen.mapearViewportAImagenNorm(
+                                            cambio.position.x / anchoPx,
+                                            cambio.position.y / altoPx,
+                                            rectVista
+                                        )
+                                        val dxComp = arrastre.x / anchoCompletoPx
+                                        val dyComp = arrastre.y / altoCompletoPx
                                         when (herramientaRef.value) {
                                             HerramientaEditor.RECORTAR -> {
                                                 if (puntoActivo != PuntoArrastre.NINGUNO) {
@@ -427,16 +489,23 @@ fun EditorImagenPantalla(
                                                         dxNorm = arrastre.x / anchoPx,
                                                         dyNorm = arrastre.y / altoPx,
                                                         ratioDeseado = actual.proporcion.ratio,
-                                                        ratioImagen = ratioImagen
+                                                        ratioImagen = ratioImagenCompleta
                                                     )
                                                     estadoEdicion = actual.copy(recorte = nuevoRecorte)
                                                 }
                                             }
                                             HerramientaEditor.TEXTO -> {
-                                                if (actual.textoSuperpuesto.isNotBlank()) {
+                                                val idSel = seleccionadoIdRef.value
+                                                if (idSel != null) {
                                                     estadoEdicion = actual.copy(
-                                                        centroTextoX = (actual.centroTextoX + arrastre.x / anchoPx).coerceIn(0.05f, 0.95f),
-                                                        centroTextoY = (actual.centroTextoY + arrastre.y / altoPx).coerceIn(0.05f, 0.95f)
+                                                        textos = actual.textos.map { capa ->
+                                                            if (capa.id == idSel) {
+                                                                capa.copy(
+                                                                    centroX = (capa.centroX + dxComp).coerceIn(0.05f, 0.95f),
+                                                                    centroY = (capa.centroY + dyComp).coerceIn(0.05f, 0.95f)
+                                                                )
+                                                            } else capa
+                                                        }
                                                     )
                                                 }
                                             }
@@ -445,20 +514,20 @@ fun EditorImagenPantalla(
                                                 if (capa != null) {
                                                     estadoEdicion = actual.copy(
                                                         imagenSuperpuesta = capa.copy(
-                                                            centroX = (capa.centroX + arrastre.x / anchoPx).coerceIn(0.05f, 0.95f),
-                                                            centroY = (capa.centroY + arrastre.y / altoPx).coerceIn(0.05f, 0.95f)
+                                                            centroX = (capa.centroX + dxComp).coerceIn(0.05f, 0.95f),
+                                                            centroY = (capa.centroY + dyComp).coerceIn(0.05f, 0.95f)
                                                         )
                                                     )
                                                 }
                                             }
                                             HerramientaEditor.DIBUJO -> {
                                                 trazoLibreActivo = trazoLibreActivo?.let {
-                                                    it.copy(puntos = it.puntos + PuntoNormalizado(nx, ny))
+                                                    it.copy(puntos = it.puntos + pNorm)
                                                 }
                                             }
                                             HerramientaEditor.PIXELADO -> {
                                                 trazoPixeladoActivo = trazoPixeladoActivo?.let {
-                                                    it.copy(puntos = it.puntos + PuntoNormalizado(nx, ny))
+                                                    it.copy(puntos = it.puntos + pNorm)
                                                 }
                                             }
                                             else -> Unit
@@ -484,9 +553,7 @@ fun EditorImagenPantalla(
                                                 trazoLibreActivo?.let { trazo ->
                                                     if (trazo.puntos.isNotEmpty()) {
                                                         val actual = estadoActualRef.value
-                                                        registrarEstado(
-                                                            actual.copy(trazosLibres = actual.trazosLibres + trazo)
-                                                        )
+                                                        registrarEstado(actual.copy(trazosLibres = actual.trazosLibres + trazo))
                                                     }
                                                 }
                                                 trazoLibreActivo = null
@@ -495,9 +562,7 @@ fun EditorImagenPantalla(
                                                 trazoPixeladoActivo?.let { trazo ->
                                                     if (trazo.puntos.isNotEmpty()) {
                                                         val actual = estadoActualRef.value
-                                                        registrarEstado(
-                                                            actual.copy(trazosPixelados = actual.trazosPixelados + trazo)
-                                                        )
+                                                        registrarEstado(actual.copy(trazosPixelados = actual.trazosPixelados + trazo))
                                                     }
                                                 }
                                                 trazoPixeladoActivo = null
@@ -514,48 +579,67 @@ fun EditorImagenPantalla(
                                 )
                             }
                     ) {
-                        Image(
-                            bitmap = bitmapTransformado.asImageBitmap(),
-                            contentDescription = stringResource(R.string.editor_titulo),
-                            contentScale = ContentScale.FillBounds,
-                            colorFilter = filtroCompose,
-                            modifier = Modifier.fillMaxSize()
-                        )
-
-                        // Capas unificadas: idéntico motor de renderizado que la exportación
                         ComposeCanvas(modifier = Modifier.fillMaxSize()) {
                             drawIntoCanvas { canvas ->
+                                val nc = canvas.nativeCanvas
+                                nc.save()
+                                nc.clipRect(0f, 0f, size.width, size.height)
+                                nc.translate(offsetXCompletoPx, offsetYCompletoPx)
+                                nc.drawBitmap(
+                                    bitmapTransformado,
+                                    null,
+                                    RectF(0f, 0f, anchoCompletoPx, altoCompletoPx),
+                                    filtroPaint
+                                )
                                 MotorEditorImagen.renderizarCapasEnCanvas(
-                                    canvas = canvas.nativeCanvas,
-                                    ancho = size.width,
-                                    alto = size.height,
+                                    canvas = nc,
+                                    ancho = anchoCompletoPx,
+                                    alto = altoCompletoPx,
                                     estado = estadoEdicion,
                                     bitmapPixelado = bitmapPixelado,
                                     bitmapSuperpuesto = bitmapSuperpuesto,
                                     trazoLibreActivo = trazoLibreActivo,
                                     trazoPixeladoActivo = trazoPixeladoActivo
                                 )
+                                nc.restore()
                             }
 
-                            // Guía sutil para imagen superpuesta cuando la pestaña Imagen está activa
+                            // Guía punteada en texto seleccionado
+                            if (herramientaActiva == HerramientaEditor.TEXTO) {
+                                estadoEdicion.textos.firstOrNull { it.id == textoSeleccionadoId }?.let { sel ->
+                                    MotorEditorImagen.calcularCajaTextoImagen(sel, anchoCompletoPx, altoCompletoPx)?.let { r ->
+                                        drawRect(
+                                            color = Color.White.copy(alpha = 0.92f),
+                                            topLeft = Offset(r.left + offsetXCompletoPx, r.top + offsetYCompletoPx),
+                                            size = Size(r.width(), r.height()),
+                                            style = Stroke(
+                                                width = 1.8.dp.toPx(),
+                                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Guía punteada en imagen superpuesta
                             val capaImg = estadoEdicion.imagenSuperpuesta
                             val bmpImg = bitmapSuperpuesto
                             if (herramientaActiva == HerramientaEditor.IMAGEN && capaImg != null && bmpImg != null) {
                                 val r = MotorEditorImagen.calcularRectImagenSuperpuesta(
-                                    capaImg, bmpImg.width, bmpImg.height, size.width, size.height
+                                    capaImg, bmpImg.width, bmpImg.height, anchoCompletoPx, altoCompletoPx
                                 )
                                 drawRect(
-                                    color = Color.White.copy(alpha = 0.9f),
-                                    topLeft = Offset(r.left, r.top),
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    topLeft = Offset(r.left + offsetXCompletoPx, r.top + offsetYCompletoPx),
                                     size = Size(r.width(), r.height()),
                                     style = Stroke(
-                                        width = 2.dp.toPx(),
+                                        width = 1.8.dp.toPx(),
                                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
                                     )
                                 )
                             }
 
-                            // Marco interactivo de recorte
+                            // Marco de recorte en pestaña Recortar
                             if (herramientaActiva == HerramientaEditor.RECORTAR) {
                                 val r = estadoEdicion.recorte
                                 val izq = r.izq * size.width
@@ -588,16 +672,30 @@ fun EditorImagenPantalla(
                                     Offset(der, arriba),
                                     Offset(izq, abajo),
                                     Offset(der, abajo)
-                                ).forEach { esquina ->
-                                    drawCircle(Color.White, radius = radioManija, center = esquina)
-                                }
+                                ).forEach { esquina -> drawCircle(Color.White, radius = radioManija, center = esquina) }
                             }
                         }
+                    }
+
+                    // Etiqueta discreta con la acción activa del dedo
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 4.dp)
+                    ) {
+                        Text(
+                            text = stringResource(pistaModo),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
                     }
                 }
             }
 
-            // Panel inferior de herramientas
+            // Panel inferior
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surface,
@@ -653,42 +751,57 @@ fun EditorImagenPantalla(
                                 )
                             },
                             alVoltearH = {
-                                registrarEstado(
-                                    estadoEdicion.copy(voltearHorizontal = !estadoEdicion.voltearHorizontal)
-                                )
+                                registrarEstado(estadoEdicion.copy(voltearHorizontal = !estadoEdicion.voltearHorizontal))
                             },
                             alVoltearV = {
-                                registrarEstado(
-                                    estadoEdicion.copy(voltearVertical = !estadoEdicion.voltearVertical)
-                                )
+                                registrarEstado(estadoEdicion.copy(voltearVertical = !estadoEdicion.voltearVertical))
                             }
                         )
-                        HerramientaEditor.TEXTO -> PanelTexto(
-                            texto = estadoEdicion.textoSuperpuesto,
-                            colorArgb = estadoEdicion.colorTextoArgb,
-                            escala = estadoEdicion.escalaTexto,
-                            alCambiarTexto = { nuevo ->
-                                estadoEdicion = estadoEdicion.copy(textoSuperpuesto = nuevo)
+                        HerramientaEditor.TEXTO -> PanelMultiTextoImagen(
+                            textos = estadoEdicion.textos,
+                            textoSeleccionadoId = textoSeleccionadoId,
+                            alAgregar = {
+                                val nuevo = MotorEditorImagen.crearTextoImagenInicial(
+                                    id = siguienteIdTexto,
+                                    cantidadExistente = estadoEdicion.textos.size,
+                                    recorte = estadoEdicion.recorte,
+                                    textoInicial = textoPorDefecto
+                                )
+                                siguienteIdTexto++
+                                textoSeleccionadoId = nuevo.id
+                                registrarEstado(estadoEdicion.copy(textos = estadoEdicion.textos + nuevo))
+                            },
+                            alSeleccionar = { textoSeleccionadoId = it },
+                            alCambiarTexto = { textoNuevo ->
+                                val idSel = textoSeleccionadoId ?: return@PanelMultiTextoImagen
+                                estadoEdicion = estadoEdicion.copy(
+                                    textos = estadoEdicion.textos.map { if (it.id == idSel) it.copy(texto = textoNuevo) else it }
+                                )
+                            },
+                            alCambiarColor = { color ->
+                                val idSel = textoSeleccionadoId ?: return@PanelMultiTextoImagen
+                                registrarEstado(
+                                    estadoEdicion.copy(
+                                        textos = estadoEdicion.textos.map { if (it.id == idSel) it.copy(colorArgb = color) else it }
+                                    )
+                                )
+                            },
+                            alCambiarEscala = { escala ->
+                                val idSel = textoSeleccionadoId ?: return@PanelMultiTextoImagen
+                                estadoEdicion = estadoEdicion.copy(
+                                    textos = estadoEdicion.textos.map { if (it.id == idSel) it.copy(escala = escala) else it }
+                                )
                             },
                             alConfirmarCambio = {
                                 historial.registrar(estadoEdicion)
                                 estadoEdicion = historial.actual
                                 revisionHistorial++
                             },
-                            alCambiarColor = { nuevoColor ->
-                                registrarEstado(estadoEdicion.copy(colorTextoArgb = nuevoColor))
-                            },
-                            alCambiarEscala = { nueva ->
-                                estadoEdicion = estadoEdicion.copy(escalaTexto = nueva)
-                            },
                             alQuitar = {
-                                registrarEstado(
-                                    estadoEdicion.copy(
-                                        textoSuperpuesto = "",
-                                        centroTextoX = 0.5f,
-                                        centroTextoY = 0.5f
-                                    )
-                                )
+                                val idSel = textoSeleccionadoId ?: return@PanelMultiTextoImagen
+                                val restantes = estadoEdicion.textos.filterNot { it.id == idSel }
+                                textoSeleccionadoId = restantes.lastOrNull()?.id
+                                registrarEstado(estadoEdicion.copy(textos = restantes))
                             }
                         )
                         HerramientaEditor.IMAGEN -> PanelImagenSuperpuesta(
@@ -701,9 +814,7 @@ fun EditorImagenPantalla(
                             },
                             alCambiarEscala = { nueva ->
                                 estadoEdicion.imagenSuperpuesta?.let { capa ->
-                                    estadoEdicion = estadoEdicion.copy(
-                                        imagenSuperpuesta = capa.copy(escala = nueva)
-                                    )
+                                    estadoEdicion = estadoEdicion.copy(imagenSuperpuesta = capa.copy(escala = nueva))
                                 }
                             },
                             alTerminarEscala = {
@@ -724,9 +835,7 @@ fun EditorImagenPantalla(
                             alCambiarGrosor = { grosorPincelNorm = it },
                             alLimpiarUltimo = {
                                 if (estadoEdicion.trazosLibres.isNotEmpty()) {
-                                    registrarEstado(
-                                        estadoEdicion.copy(trazosLibres = estadoEdicion.trazosLibres.dropLast(1))
-                                    )
+                                    registrarEstado(estadoEdicion.copy(trazosLibres = estadoEdicion.trazosLibres.dropLast(1)))
                                 }
                             }
                         )
@@ -742,13 +851,10 @@ fun EditorImagenPantalla(
                         )
                         HerramientaEditor.EFECTOS -> PanelEfectos(
                             efectoActual = estadoEdicion.efecto,
-                            alElegir = { nuevo ->
-                                registrarEstado(estadoEdicion.copy(efecto = nuevo))
-                            }
+                            alElegir = { nuevo -> registrarEstado(estadoEdicion.copy(efecto = nuevo)) }
                         )
                     }
 
-                    // Selector de herramientas desplazable
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -756,57 +862,104 @@ fun EditorImagenPantalla(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        BotonHerramienta(
-                            icono = Icons.Outlined.Crop,
-                            etiqueta = stringResource(R.string.editor_tab_recortar),
-                            seleccionado = herramientaActiva == HerramientaEditor.RECORTAR,
-                            etiquetaPrueba = "editor_tab_recortar",
-                            alPulsar = { herramientaActiva = HerramientaEditor.RECORTAR }
-                        )
-                        BotonHerramienta(
-                            icono = Icons.Outlined.RotateRight,
-                            etiqueta = stringResource(R.string.editor_tab_rotar),
-                            seleccionado = herramientaActiva == HerramientaEditor.ROTAR,
-                            etiquetaPrueba = "editor_tab_rotar",
-                            alPulsar = { herramientaActiva = HerramientaEditor.ROTAR }
-                        )
-                        BotonHerramienta(
-                            icono = Icons.Outlined.TextFields,
-                            etiqueta = stringResource(R.string.editor_tab_texto),
-                            seleccionado = herramientaActiva == HerramientaEditor.TEXTO,
-                            etiquetaPrueba = "editor_tab_texto",
-                            alPulsar = { herramientaActiva = HerramientaEditor.TEXTO }
-                        )
-                        BotonHerramienta(
-                            icono = Icons.Outlined.AddPhotoAlternate,
-                            etiqueta = stringResource(R.string.editor_tab_imagen),
-                            seleccionado = herramientaActiva == HerramientaEditor.IMAGEN,
-                            etiquetaPrueba = "editor_tab_imagen",
-                            alPulsar = { herramientaActiva = HerramientaEditor.IMAGEN }
-                        )
-                        BotonHerramienta(
-                            icono = Icons.Outlined.Brush,
-                            etiqueta = stringResource(R.string.editor_tab_dibujo),
-                            seleccionado = herramientaActiva == HerramientaEditor.DIBUJO,
-                            etiquetaPrueba = "editor_tab_dibujo",
-                            alPulsar = { herramientaActiva = HerramientaEditor.DIBUJO }
-                        )
-                        BotonHerramienta(
-                            icono = Icons.Outlined.BlurOn,
-                            etiqueta = stringResource(R.string.editor_tab_pixelado),
-                            seleccionado = herramientaActiva == HerramientaEditor.PIXELADO,
-                            etiquetaPrueba = "editor_tab_pixelado",
-                            alPulsar = { herramientaActiva = HerramientaEditor.PIXELADO }
-                        )
-                        BotonHerramienta(
-                            icono = Icons.Outlined.AutoAwesome,
-                            etiqueta = stringResource(R.string.editor_tab_efectos),
-                            seleccionado = herramientaActiva == HerramientaEditor.EFECTOS,
-                            etiquetaPrueba = "editor_tab_efectos",
-                            alPulsar = { herramientaActiva = HerramientaEditor.EFECTOS }
-                        )
+                        BotonHerramienta(Icons.Outlined.Crop, stringResource(R.string.editor_tab_recortar), herramientaActiva == HerramientaEditor.RECORTAR, "editor_tab_recortar") { herramientaActiva = HerramientaEditor.RECORTAR }
+                        BotonHerramienta(Icons.Outlined.RotateRight, stringResource(R.string.editor_tab_rotar), herramientaActiva == HerramientaEditor.ROTAR, "editor_tab_rotar") { herramientaActiva = HerramientaEditor.ROTAR }
+                        BotonHerramienta(Icons.Outlined.TextFields, stringResource(R.string.editor_tab_texto), herramientaActiva == HerramientaEditor.TEXTO, "editor_tab_texto") { herramientaActiva = HerramientaEditor.TEXTO }
+                        BotonHerramienta(Icons.Outlined.AddPhotoAlternate, stringResource(R.string.editor_tab_imagen), herramientaActiva == HerramientaEditor.IMAGEN, "editor_tab_imagen") { herramientaActiva = HerramientaEditor.IMAGEN }
+                        BotonHerramienta(Icons.Outlined.Brush, stringResource(R.string.editor_tab_dibujo), herramientaActiva == HerramientaEditor.DIBUJO, "editor_tab_dibujo") { herramientaActiva = HerramientaEditor.DIBUJO }
+                        BotonHerramienta(Icons.Outlined.BlurOn, stringResource(R.string.editor_tab_pixelado), herramientaActiva == HerramientaEditor.PIXELADO, "editor_tab_pixelado") { herramientaActiva = HerramientaEditor.PIXELADO }
+                        BotonHerramienta(Icons.Outlined.AutoAwesome, stringResource(R.string.editor_tab_efectos), herramientaActiva == HerramientaEditor.EFECTOS, "editor_tab_efectos") { herramientaActiva = HerramientaEditor.EFECTOS }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelMultiTextoImagen(
+    textos: List<TextoImagen>,
+    textoSeleccionadoId: Int?,
+    alAgregar: () -> Unit,
+    alSeleccionar: (Int) -> Unit,
+    alCambiarTexto: (String) -> Unit,
+    alCambiarColor: (Int) -> Unit,
+    alCambiarEscala: (Float) -> Unit,
+    alConfirmarCambio: () -> Unit,
+    alQuitar: () -> Unit
+) {
+    val sel = textos.firstOrNull { it.id == textoSeleccionadoId }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = alAgregar,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("editor_boton_agregar_texto")
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(stringResource(R.string.editor_texto_agregar))
+            }
+            textos.forEachIndexed { idx, capa ->
+                val etiqueta = capa.texto.trim().take(12).ifEmpty {
+                    stringResource(R.string.editor_texto_etiqueta_item, idx + 1)
+                }
+                FilterChip(
+                    selected = capa.id == textoSeleccionadoId,
+                    onClick = { alSeleccionar(capa.id) },
+                    label = { Text(etiqueta) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.testTag("editor_texto_chip_${capa.id}")
+                )
+            }
+        }
+        if (sel == null) {
+            Text(
+                text = stringResource(R.string.editor_texto_lista_vacia),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            OutlinedTextField(
+                value = sel.texto,
+                onValueChange = alCambiarTexto,
+                placeholder = { Text(stringResource(R.string.editor_texto_pista)) },
+                maxLines = 2,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("editor_campo_texto")
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                SelectorPaletaColores(colorSeleccionadoArgb = sel.colorArgb, alElegirColor = alCambiarColor)
+                TextButton(onClick = alQuitar, modifier = Modifier.testTag("editor_boton_quitar_texto")) {
+                    Text(stringResource(R.string.editor_texto_quitar))
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.editor_texto_tamano), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.width(10.dp))
+                Slider(
+                    value = sel.escala,
+                    onValueChange = alCambiarEscala,
+                    onValueChangeFinished = alConfirmarCambio,
+                    valueRange = 0.6f..2.2f,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -837,12 +990,7 @@ private fun PanelRecortar(
                 modifier = Modifier.testTag("editor_ratio_${opcion.name.lowercase()}")
             )
         }
-        TextButton(
-            onClick = alRestablecer,
-            modifier = Modifier
-                .height(48.dp)
-                .testTag("editor_boton_restablecer_recorte")
-        ) {
+        TextButton(onClick = alRestablecer, modifier = Modifier.height(48.dp).testTag("editor_boton_restablecer_recorte")) {
             Text(stringResource(R.string.editor_restablecer_recorte))
         }
     }
@@ -858,123 +1006,30 @@ private fun PanelRotarYVoltear(
     alVoltearV: () -> Unit
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        OutlinedButton(
-            onClick = alRotarIzq,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .height(48.dp)
-                .testTag("editor_boton_rotar_izq")
-        ) {
+        OutlinedButton(onClick = alRotarIzq, shape = RoundedCornerShape(12.dp), modifier = Modifier.height(48.dp).testTag("editor_boton_rotar_izq")) {
             Icon(Icons.Outlined.RotateLeft, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text(stringResource(R.string.editor_rotar_izq))
         }
-        OutlinedButton(
-            onClick = alRotarDer,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .height(48.dp)
-                .testTag("editor_boton_rotar_der")
-        ) {
+        OutlinedButton(onClick = alRotarDer, shape = RoundedCornerShape(12.dp), modifier = Modifier.height(48.dp).testTag("editor_boton_rotar_der")) {
             Icon(Icons.Outlined.RotateRight, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text(stringResource(R.string.editor_rotar_der))
         }
         FilterChip(
-            selected = volteadoH,
-            onClick = alVoltearH,
-            label = { Text(stringResource(R.string.editor_voltear_h)) },
-            leadingIcon = {
-                Icon(Icons.Outlined.Flip, contentDescription = null, modifier = Modifier.size(18.dp))
-            },
-            colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-            ),
+            selected = volteadoH, onClick = alVoltearH, label = { Text(stringResource(R.string.editor_voltear_h)) },
+            leadingIcon = { Icon(Icons.Outlined.Flip, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary, selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary),
             modifier = Modifier.testTag("editor_boton_voltear_h")
         )
         FilterChip(
-            selected = volteadoV,
-            onClick = alVoltearV,
-            label = { Text(stringResource(R.string.editor_voltear_v)) },
-            colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-            ),
+            selected = volteadoV, onClick = alVoltearV, label = { Text(stringResource(R.string.editor_voltear_v)) },
+            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary),
             modifier = Modifier.testTag("editor_boton_voltear_v")
-        )
-    }
-}
-
-@Composable
-private fun PanelTexto(
-    texto: String,
-    colorArgb: Int,
-    escala: Float,
-    alCambiarTexto: (String) -> Unit,
-    alConfirmarCambio: () -> Unit,
-    alCambiarColor: (Int) -> Unit,
-    alCambiarEscala: (Float) -> Unit,
-    alQuitar: () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedTextField(
-            value = texto,
-            onValueChange = alCambiarTexto,
-            placeholder = { Text(stringResource(R.string.editor_texto_pista)) },
-            singleLine = false,
-            maxLines = 2,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("editor_campo_texto")
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            SelectorPaletaColores(
-                colorSeleccionadoArgb = colorArgb,
-                alElegirColor = alCambiarColor
-            )
-            if (texto.isNotBlank()) {
-                TextButton(
-                    onClick = alQuitar,
-                    modifier = Modifier.testTag("editor_boton_quitar_texto")
-                ) {
-                    Text(stringResource(R.string.editor_texto_quitar))
-                }
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.editor_texto_tamano),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Slider(
-                value = escala,
-                onValueChange = alCambiarEscala,
-                onValueChangeFinished = alConfirmarCambio,
-                valueRange = 0.6f..2.2f,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Text(
-            text = stringResource(R.string.editor_texto_ayuda),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -989,62 +1044,24 @@ private fun PanelImagenSuperpuesta(
     alQuitar: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Button(
-                onClick = alElegir,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("editor_boton_agregar_imagen")
-            ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = alElegir, shape = RoundedCornerShape(12.dp), modifier = Modifier.height(48.dp).testTag("editor_boton_agregar_imagen")) {
                 Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(
-                        if (tieneImagen) R.string.editor_imagen_cambiar else R.string.editor_imagen_agregar
-                    )
-                )
+                Text(stringResource(if (tieneImagen) R.string.editor_imagen_cambiar else R.string.editor_imagen_agregar))
             }
             if (tieneImagen) {
-                OutlinedButton(
-                    onClick = alQuitar,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("editor_boton_quitar_imagen")
-                ) {
+                OutlinedButton(onClick = alQuitar, shape = RoundedCornerShape(12.dp), modifier = Modifier.height(48.dp).testTag("editor_boton_quitar_imagen")) {
                     Text(stringResource(R.string.editor_imagen_quitar))
                 }
             }
         }
         if (tieneImagen) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.editor_imagen_tamano),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.editor_imagen_tamano), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(modifier = Modifier.width(10.dp))
-                Slider(
-                    value = escala,
-                    onValueChange = alCambiarEscala,
-                    onValueChangeFinished = alTerminarEscala,
-                    valueRange = 0.12f..0.85f,
-                    modifier = Modifier.weight(1f)
-                )
+                Slider(value = escala, onValueChange = alCambiarEscala, onValueChangeFinished = alTerminarEscala, valueRange = 0.12f..0.85f, modifier = Modifier.weight(1f))
             }
-            Text(
-                text = stringResource(R.string.editor_imagen_ayuda),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
@@ -1059,46 +1076,17 @@ private fun PanelDibujo(
     alLimpiarUltimo: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            SelectorPaletaColores(
-                colorSeleccionadoArgb = colorArgb,
-                alElegirColor = alCambiarColor
-            )
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            SelectorPaletaColores(colorSeleccionadoArgb = colorArgb, alElegirColor = alCambiarColor)
             if (hayTrazos) {
-                TextButton(
-                    onClick = alLimpiarUltimo,
-                    modifier = Modifier.testTag("editor_boton_limpiar_trazo")
-                ) {
-                    Text(stringResource(R.string.editor_dibujo_limpiar))
-                }
+                TextButton(onClick = alLimpiarUltimo, modifier = Modifier.testTag("editor_boton_limpiar_trazo")) { Text(stringResource(R.string.editor_dibujo_limpiar)) }
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.editor_dibujo_grosor),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.editor_dibujo_grosor), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(modifier = Modifier.width(10.dp))
-            Slider(
-                value = grosorNorm,
-                onValueChange = alCambiarGrosor,
-                valueRange = 0.005f..0.045f,
-                modifier = Modifier.weight(1f)
-            )
+            Slider(value = grosorNorm, onValueChange = alCambiarGrosor, valueRange = 0.005f..0.045f, modifier = Modifier.weight(1f))
         }
-        Text(
-            text = stringResource(R.string.editor_dibujo_ayuda),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
@@ -1109,60 +1097,25 @@ private fun PanelPixelado(
     alCambiarGrosor: (Float) -> Unit,
     alLimpiar: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(R.string.editor_pixelado_tamano),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Slider(
-                value = grosorNorm,
-                onValueChange = alCambiarGrosor,
-                valueRange = 0.03f..0.14f,
-                modifier = Modifier.weight(1f)
-            )
-            if (hayTrazos) {
-                TextButton(
-                    onClick = alLimpiar,
-                    modifier = Modifier.testTag("editor_boton_limpiar_pixelado")
-                ) {
-                    Text(stringResource(R.string.editor_pixelado_limpiar))
-                }
-            }
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.editor_pixelado_tamano), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(modifier = Modifier.width(10.dp))
+        Slider(value = grosorNorm, onValueChange = alCambiarGrosor, valueRange = 0.03f..0.14f, modifier = Modifier.weight(1f))
+        if (hayTrazos) {
+            TextButton(onClick = alLimpiar, modifier = Modifier.testTag("editor_boton_limpiar_pixelado")) { Text(stringResource(R.string.editor_pixelado_limpiar)) }
         }
-        Text(
-            text = stringResource(R.string.editor_pixelado_ayuda),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 
 @Composable
-private fun PanelEfectos(
-    efectoActual: EfectoImagen,
-    alElegir: (EfectoImagen) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+private fun PanelEfectos(efectoActual: EfectoImagen, alElegir: (EfectoImagen) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         EfectoImagen.entries.forEach { efecto ->
             FilterChip(
                 selected = efectoActual == efecto,
                 onClick = { alElegir(efecto) },
                 label = { Text(stringResource(efecto.etiquetaRes)) },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                ),
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MaterialTheme.colorScheme.primary, selectedLabelColor = MaterialTheme.colorScheme.onPrimary),
                 modifier = Modifier.testTag("editor_efecto_${efecto.name.lowercase()}")
             )
         }
@@ -1170,19 +1123,12 @@ private fun PanelEfectos(
 }
 
 @Composable
-private fun SelectorPaletaColores(
-    colorSeleccionadoArgb: Int,
-    alElegirColor: (Int) -> Unit
-) {
+private fun SelectorPaletaColores(colorSeleccionadoArgb: Int, alElegirColor: (Int) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         MotorEditorImagen.paletaColoresArgb.forEach { colorArgb ->
             val seleccionado = colorSeleccionadoArgb == colorArgb
             Box(
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable { alElegirColor(colorArgb) },
+                modifier = Modifier.minimumInteractiveComponentSize().size(48.dp).clip(CircleShape).clickable { alElegirColor(colorArgb) },
                 contentAlignment = Alignment.Center
             ) {
                 Box(
@@ -1192,8 +1138,7 @@ private fun SelectorPaletaColores(
                         .background(Color(colorArgb))
                         .border(
                             width = if (seleccionado) 2.5.dp else 1.dp,
-                            color = if (seleccionado) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outline,
+                            color = if (seleccionado) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                             shape = CircleShape
                         )
                 )
@@ -1203,39 +1148,13 @@ private fun SelectorPaletaColores(
 }
 
 @Composable
-private fun BotonHerramienta(
-    icono: ImageVector,
-    etiqueta: String,
-    seleccionado: Boolean,
-    etiquetaPrueba: String,
-    alPulsar: () -> Unit
-) {
+private fun BotonHerramienta(icono: ImageVector, etiqueta: String, seleccionado: Boolean, etiquetaPrueba: String, alPulsar: () -> Unit) {
     val colorFondo = if (seleccionado) MaterialTheme.colorScheme.primary else Color.Transparent
     val colorTexto = if (seleccionado) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-    Surface(
-        onClick = alPulsar,
-        shape = RoundedCornerShape(12.dp),
-        color = colorFondo,
-        modifier = Modifier
-            .height(48.dp)
-            .testTag(etiquetaPrueba)
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icono,
-                contentDescription = etiqueta,
-                tint = colorTexto,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = etiqueta,
-                style = MaterialTheme.typography.labelSmall,
-                color = colorTexto
-            )
+    Surface(onClick = alPulsar, shape = RoundedCornerShape(12.dp), color = colorFondo, modifier = Modifier.height(48.dp).testTag(etiquetaPrueba)) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(imageVector = icono, contentDescription = etiqueta, tint = colorTexto, modifier = Modifier.size(18.dp))
+            Text(text = etiqueta, style = MaterialTheme.typography.labelSmall, color = colorTexto)
         }
     }
 }
