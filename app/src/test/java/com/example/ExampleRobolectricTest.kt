@@ -184,4 +184,90 @@ class ExampleRobolectricTest {
         assertEquals("01:25", com.example.vista.formatearTiempoMs(85000L))
         assertEquals("00:00", com.example.vista.formatearTiempoMs(-500L))
     }
+
+    @Test
+    fun calculaGeometriaPreviewVideoCorrectamente() {
+        // Video horizontal 16:9 sin rotar en marco cuadrado 1:1
+        val cuadrada = com.example.vista.calcularGeometriaPreviewVideo(
+            maxW = 400f,
+            maxH = 600f,
+            ratioVideoSinRotar = 16f / 9f,
+            rotacionGrados = 0,
+            ratioRecorte = 1f
+        )
+        assertEquals(400f, cuadrada.frameW, 0.1f)
+        assertEquals(400f, cuadrada.frameH, 0.1f)
+        assertTrue(cuadrada.drawW >= cuadrada.frameW)
+        assertTrue(cuadrada.drawH >= cuadrada.frameH)
+        assertEquals(16f / 9f, cuadrada.drawW / cuadrada.drawH, 0.01f)
+
+        // Video horizontal 16:9 rotado 90 grados en marco vertical 9:16
+        val verticalRotado = com.example.vista.calcularGeometriaPreviewVideo(
+            maxW = 400f,
+            maxH = 800f,
+            ratioVideoSinRotar = 16f / 9f,
+            rotacionGrados = 90,
+            ratioRecorte = 9f / 16f
+        )
+        assertEquals(9f / 16f, verticalRotado.frameW / verticalRotado.frameH, 0.01f)
+        // Tras rotar 90°, (drawH, drawW) debe cubrir (frameW, frameH)
+        assertTrue(verticalRotado.drawH >= verticalRotado.frameW - 0.1f)
+        assertTrue(verticalRotado.drawW >= verticalRotado.frameH - 0.1f)
+
+        // Original con rotación 90° invierte la proporción del marco
+        val origRotado = com.example.vista.calcularGeometriaPreviewVideo(
+            maxW = 400f,
+            maxH = 800f,
+            ratioVideoSinRotar = 16f / 9f,
+            rotacionGrados = 90,
+            ratioRecorte = null
+        )
+        assertEquals(9f / 16f, origRotado.frameW / origRotado.frameH, 0.01f)
+    }
+
+    @Test
+    fun textosTemporizadosVideoYLimites() {
+        val capa = com.example.vista.TextoVideo(
+            id = 1,
+            texto = "Hola",
+            inicioMs = 2000L,
+            finMs = 5000L
+        )
+        assertFalse(com.example.vista.MotorEditorVideo.estaTextoVisible(capa, 1999L))
+        assertTrue(com.example.vista.MotorEditorVideo.estaTextoVisible(capa, 2000L))
+        assertTrue(com.example.vista.MotorEditorVideo.estaTextoVisible(capa, 3500L))
+        assertTrue(com.example.vista.MotorEditorVideo.estaTextoVisible(capa, 5000L))
+        assertFalse(com.example.vista.MotorEditorVideo.estaTextoVisible(capa, 5001L))
+        assertFalse(com.example.vista.MotorEditorVideo.estaTextoVisible(capa.copy(texto = "  "), 3000L))
+
+        // Garantiza mínimo 1s y límite máximo = duración del video
+        val (ini1, fin1) = com.example.vista.MotorEditorVideo.normalizarRangoTexto(4000L, 4200L, 10000L)
+        assertEquals(4000L, ini1)
+        assertEquals(5000L, fin1)
+
+        val (ini2, fin2) = com.example.vista.MotorEditorVideo.normalizarRangoTexto(9800L, 12000L, 10000L)
+        assertEquals(9000L, ini2)
+        assertEquals(10000L, fin2)
+
+        val (iniCorto, finCorto) = com.example.vista.MotorEditorVideo.normalizarRangoTexto(0L, 1000L, 600L)
+        assertEquals(0L, iniCorto)
+        assertEquals(600L, finCorto)
+
+        // Overlay seguro mantiene proporción sin superar 1280px
+        val (ow, oh) = com.example.vista.MotorEditorVideo.calcularTamanoOverlaySeguro(3840, 2160, 1280)
+        assertEquals(1280, ow)
+        assertEquals(720, oh)
+
+        val nuevo = com.example.vista.MotorEditorVideo.crearTextoVideoInicial(
+            id = 2,
+            posicionActualMs = 3000L,
+            inicioPermitidoMs = 0L,
+            finPermitidoMs = 8000L,
+            duracionTotalMs = 8000L
+        )
+        assertEquals(3000L, nuevo.inicioMs)
+        assertEquals(6000L, nuevo.finMs)
+        assertEquals(0.5f, nuevo.centroX, 0.001f)
+        assertEquals(0.5f, nuevo.centroY, 0.001f)
+    }
 }

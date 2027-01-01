@@ -116,4 +116,12 @@
     <string name="video_editor_error_exportar">No se pudo exportar el video. Puedes reintentar o subir el original.</string>
     <string name="video_editor_reintentar">Reintentar</string>
     <string name="video_editor_subir_original">Subir original</string>
+    <string name="video_texto_agregar">Agregar texto</string>
+    <string name="video_texto_pista">Escribe un texto para el video</string>
+    <string name="video_texto_ayuda">Arrastra el texto sobre el video para moverlo</string>
+    <string name="video_texto_quitar">Quitar</string>
+    <string name="video_texto_tiempo">Visible: %1$s - %2$s (%3$ds)</string>
+    <string name="video_texto_lista_vacia">Agrega uno o más textos y elige en qué segundos aparecen.</string>
+    <string name="video_texto_etiqueta_item">Texto %1$d</string>
+    <string name="video_texto_fuera_rango">Fuera de su tiempo visible</string>
 </resources>
