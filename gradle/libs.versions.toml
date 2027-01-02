@@ -43,6 +43,7 @@ googleid = "1.1.1"
 workRuntimeKtx = "2.10.0"
 media3 = "1.5.1"
 biometric = "1.1.0"
+fragment = "1.5.7"
 
 
 [libraries]
@@ -104,6 +105,7 @@ androidx-media3-effect = { group = "androidx.media3", name = "media3-effect", ve
 androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
 androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
 androidx-biometric = { group = "androidx.biometric", name = "biometric", version.ref = "biometric" }
+androidx-fragment = { group = "androidx.fragment", name = "fragment", version.ref = "fragment" }
 
 
 [plugins]

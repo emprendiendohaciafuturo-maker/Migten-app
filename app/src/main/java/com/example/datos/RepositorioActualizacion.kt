@@ -11,7 +11,8 @@ import java.util.concurrent.TimeUnit
 data class InfoActualizacion(
     val versionNueva: String,
     val fechaLanzamiento: String,
-    val versionActual: String
+    val versionActual: String,
+    val cambios: String = ""
 )
 
 object RepositorioActualizacion {
@@ -59,10 +60,16 @@ object RepositorioActualizacion {
         if (versionNueva.equals(versionInstalada.trim(), ignoreCase = true)) return null
 
         val fecha = aplicacion.optString("fecha", "").trim()
+        val cambios = if (aplicacion.isNull("cambios")) {
+            ""
+        } else {
+            aplicacion.optString("cambios", "").trim()
+        }
         return InfoActualizacion(
             versionNueva = versionNueva,
             fechaLanzamiento = fecha,
-            versionActual = versionInstalada.trim()
+            versionActual = versionInstalada.trim(),
+            cambios = cambios
         )
     }
 }

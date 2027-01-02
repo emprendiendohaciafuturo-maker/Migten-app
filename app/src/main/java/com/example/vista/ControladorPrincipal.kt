@@ -249,6 +249,7 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
 
     fun cerrarAjustes() {
         _estado.update { it.copy(mostrarAjustes = false) }
+        liberarCallbackSiFlujoTermino()
     }
 
     fun abrirGaleria() {
@@ -257,6 +258,7 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
 
     fun cerrarGaleria() {
         _estado.update { it.copy(mostrarGaleria = false) }
+        liberarCallbackSiFlujoTermino()
     }
 
     fun abrirCreadorImagen() {
@@ -271,6 +273,7 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
 
     fun cerrarCreadorImagen() {
         _estado.update { it.copy(mostrarCreadorImagen = false) }
+        liberarCallbackSiFlujoTermino()
     }
 
     fun abrirCollage(urisIniciales: List<Uri> = emptyList()) {
@@ -286,6 +289,26 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
 
     fun cerrarCollage() {
         _estado.update { it.copy(mostrarCollage = false, urisCollageIniciales = emptyList()) }
+        liberarCallbackSiFlujoTermino()
+    }
+
+    private fun liberarCallbackSiFlujoTermino() {
+        val actual = _estado.value
+        val hayFlujoActivo = actual.solicitudArchivo != null ||
+            actual.imagenPendienteElegirEdicion != null ||
+            actual.imagenEnEdicion != null ||
+            actual.videoPendienteElegirEdicion != null ||
+            actual.videoEnEdicion != null ||
+            actual.audioParaConvertir != null ||
+            actual.mostrarCollage ||
+            actual.mostrarCreadorImagen ||
+            actual.mostrarGaleria ||
+            actual.mostrarAjustes
+        if (!hayFlujoActivo && (callbackArchivoPendiente != null || actual.hayCallbackSubida)) {
+            runCatching { callbackArchivoPendiente?.onReceiveValue(null) }
+            callbackArchivoPendiente = null
+            _estado.update { it.copy(hayCallbackSubida = false) }
+        }
     }
 
     fun abrirEditorConEstado(uri: Uri, estadoInicial: EstadoEdicionImagen) {
@@ -444,7 +467,7 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
         callback: ValueCallback<Array<Uri>>,
         parametros: WebChromeClient.FileChooserParams?
     ) {
-        callbackArchivoPendiente?.onReceiveValue(null)
+        runCatching { callbackArchivoPendiente?.onReceiveValue(null) }
         callbackArchivoPendiente = callback
         val permiteMultiples =
             parametros?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
@@ -617,7 +640,7 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
 
     private fun entregarArchivosDirectos(uris: Array<Uri>) {
         val habiaCallback = callbackArchivoPendiente != null
-        callbackArchivoPendiente?.onReceiveValue(uris)
+        runCatching { callbackArchivoPendiente?.onReceiveValue(uris) }
         callbackArchivoPendiente = null
         _estado.update {
             it.copy(
@@ -638,7 +661,7 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
     }
 
     fun cancelarFlujoArchivo() {
-        callbackArchivoPendiente?.onReceiveValue(null)
+        runCatching { callbackArchivoPendiente?.onReceiveValue(null) }
         callbackArchivoPendiente = null
         _estado.update {
             it.copy(
@@ -656,7 +679,7 @@ class ControladorPrincipal(aplicacion: Application) : AndroidViewModel(aplicacio
 
     override fun onCleared() {
         super.onCleared()
-        callbackArchivoPendiente?.onReceiveValue(null)
+        runCatching { callbackArchivoPendiente?.onReceiveValue(null) }
         callbackArchivoPendiente = null
         monitorConexion.liberar()
     }

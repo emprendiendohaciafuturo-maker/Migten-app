@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -167,6 +168,30 @@ fun SelectorArchivoModal(
         }
     }
 
+    val lanzadorAudioRespaldo = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            alElegirAudioComoVideo?.invoke(uri)
+        }
+    }
+
+    val lanzadorMediaRespaldoUnico = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            alSeleccionar(arrayOf(uri))
+        }
+    }
+
+    val lanzadorMediaRespaldoMultiple = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            alSeleccionar(uris.toTypedArray())
+        }
+    }
+
     val (aceptaImagenes, aceptaVideos) = remember(solicitud.tiposAceptados) {
         resolverTiposMultimedia(solicitud.tiposAceptados)
     }
@@ -240,6 +265,11 @@ fun SelectorArchivoModal(
                 etiquetaPrueba = "opcion_elegir_imagen",
                 alPulsar = {
                     val peticion = PickVisualMediaRequest(tipoVisual)
+                    val mimeRespaldo = when {
+                        aceptaImagenes && aceptaVideos -> "*/*"
+                        aceptaVideos -> "video/*"
+                        else -> "image/*"
+                    }
                     val lanzado = runCatching {
                         if (solicitud.permiteMultiples) {
                             lanzadorMediaMultiple.launch(peticion)
@@ -247,9 +277,23 @@ fun SelectorArchivoModal(
                             lanzadorMediaUnico.launch(peticion)
                         }
                         true
+                    }.onFailure { error ->
+                        Log.e("MigtenSelector", "Error al abrir selector multimedia", error)
                     }.getOrDefault(false)
                     if (!lanzado) {
-                        alMostrarMensaje(textoErrorSelector)
+                        val respaldoOk = runCatching {
+                            if (solicitud.permiteMultiples) {
+                                lanzadorMediaRespaldoMultiple.launch(mimeRespaldo)
+                            } else {
+                                lanzadorMediaRespaldoUnico.launch(mimeRespaldo)
+                            }
+                            true
+                        }.onFailure { error ->
+                            Log.e("MigtenSelector", "Error al abrir selector de respaldo", error)
+                        }.getOrDefault(false)
+                        if (!respaldoOk) {
+                            alMostrarMensaje(textoErrorSelector)
+                        }
                     }
                 }
             )
@@ -264,9 +308,19 @@ fun SelectorArchivoModal(
                         val lanzado = runCatching {
                             lanzadorAudioComoVideo.launch("audio/*")
                             true
+                        }.onFailure { error ->
+                            Log.e("MigtenSelector", "Error al abrir selector de audio", error)
                         }.getOrDefault(false)
                         if (!lanzado) {
-                            alMostrarMensaje(textoErrorSelector)
+                            val respaldoOk = runCatching {
+                                lanzadorAudioRespaldo.launch(arrayOf("audio/*"))
+                                true
+                            }.onFailure { error ->
+                                Log.e("MigtenSelector", "Error al abrir documento de audio", error)
+                            }.getOrDefault(false)
+                            if (!respaldoOk) {
+                                alMostrarMensaje(textoErrorSelector)
+                            }
                         }
                     }
                 )

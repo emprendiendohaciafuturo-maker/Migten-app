@@ -29,6 +29,7 @@
     <string name="error_abrir_enlace">No se encontró una aplicación para abrir este enlace.</string>
     <string name="actualizacion_titulo">Nueva actualización disponible</string>
     <string name="actualizacion_mensaje">Ya está disponible la versión %1$s de Migten (publicada el %2$s). Tu versión actual es la %3$s.</string>
+    <string name="actualizacion_cambios_titulo">Cambios:</string>
     <string name="actualizacion_boton_entendido">Entendido</string>
     <string name="descarga_iniciada">Descargando archivo en Descargas...</string>
     <string name="descarga_completada">Archivo guardado en Descargas.</string>

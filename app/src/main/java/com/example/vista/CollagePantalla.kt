@@ -10,6 +10,7 @@ import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -331,11 +332,15 @@ fun CollagePantalla(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
             )
             true
+        }.onFailure { error ->
+            Log.e("MigtenCollage", "Error al abrir selector múltiple", error)
         }.getOrDefault(false)
         if (!abierto) {
             val respaldoOk = runCatching {
                 lanzadorRespaldo.launch("image/*")
                 true
+            }.onFailure { error ->
+                Log.e("MigtenCollage", "Error al abrir selector de respaldo", error)
             }.getOrDefault(false)
             if (!respaldoOk) {
                 alMostrarError(errorAbrirSelector)

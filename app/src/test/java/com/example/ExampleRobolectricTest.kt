@@ -485,4 +485,65 @@ class ExampleRobolectricTest {
         assertTrue(descNotif.contains("15 min"))
         assertTrue(descNotif.length < 70)
     }
+
+    @Test
+    fun analizaCambiosEnRespuestaActualizacion() {
+        val jsonConCambios = """
+            {"estado":"bien","aplicacion":{"actualizacion":"si","version":"1.2","fecha":"2027/01/02","cambios":"- Mejoras en collage\n- Corrección de audio"}}
+        """.trimIndent()
+        val info = RepositorioActualizacion.analizarRespuestaActualizacion(jsonConCambios, "1.0.3")
+        assertNotNull(info)
+        assertEquals("- Mejoras en collage\n- Corrección de audio", info?.cambios)
+
+        val jsonConNull = """
+            {"estado":"bien","aplicacion":{"actualizacion":"si","version":"1.2","fecha":"2027/01/02","cambios":null}}
+        """.trimIndent()
+        assertEquals("", RepositorioActualizacion.analizarRespuestaActualizacion(jsonConNull, "1.0.3")?.cambios)
+
+        val jsonSinCambios = """
+            {"estado":"bien","aplicacion":{"actualizacion":"si","version":"1.2","fecha":"2027/01/02"}}
+        """.trimIndent()
+        assertEquals("", RepositorioActualizacion.analizarRespuestaActualizacion(jsonSinCambios, "1.0.3")?.cambios)
+    }
+
+    @Test
+    fun liberaCallbackSubidaAlCerrarHerramientasSinSubir() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val controlador = com.example.vista.ControladorPrincipal(app)
+
+        val herramientas = listOf(
+            Pair({ controlador.abrirCollage() }, { controlador.cerrarCollage() }),
+            Pair({ controlador.abrirCreadorImagen() }, { controlador.cerrarCreadorImagen() }),
+            Pair({ controlador.abrirGaleria() }, { controlador.cerrarGaleria() }),
+            Pair({ controlador.abrirAjustes() }, { controlador.cerrarAjustes() })
+        )
+
+        herramientas.forEach { (abrir, cerrar) ->
+            var llamadas = 0
+            var ultimoValor: Array<Uri>? = arrayOf(Uri.parse("file:///pendiente"))
+            val callback = android.webkit.ValueCallback<Array<Uri>> { valor ->
+                llamadas++
+                ultimoValor = valor
+            }
+            controlador.registrarSelectorArchivo(callback, null)
+            assertTrue(controlador.estado.value.hayCallbackSubida)
+
+            abrir()
+            assertNull(controlador.estado.value.solicitudArchivo)
+            assertTrue(controlador.estado.value.hayCallbackSubida)
+
+            cerrar()
+            assertFalse(controlador.estado.value.hayCallbackSubida)
+            assertEquals(1, llamadas)
+            assertNull(ultimoValor)
+        }
+    }
+
+    @Test
+    fun fragmentActivityAceptaRequestCodeDe32BitsParaSelectores() {
+        val controladorActividad = org.robolectric.Robolectric.buildActivity(MainActivity::class.java)
+        val actividad = controladorActividad.get()
+        // ActivityResultRegistry genera requestCodes >= 0x00010000; fragment 1.2.5 fallaba aqui.
+        actividad.startActivityForResult(android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).setType("audio/*"), 0x00010042, null)
+    }
 }
