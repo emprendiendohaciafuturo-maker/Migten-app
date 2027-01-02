@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -457,15 +458,25 @@ fun EditorVideoPantalla(
                     }
                 }
 
-                // Vista previa TextureView + capa de textos temporizados
+                // Área principal: vista previa fija (>= 50%) y panel inferior acotado (<= 50%) con scroll interno
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(Color.Black)
-                        .padding(12.dp),
-                    contentAlignment = Alignment.Center
                 ) {
+                    val altoDisponibleDp = maxHeight.value
+                    val maxPanelInferiorDp = calcularAltoMaximoPanelInferiorDp(altoDisponibleDp).dp
+
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Vista previa TextureView + capa de textos temporizados
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .background(Color.Black)
+                                .padding(12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
                     val maxW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
                     val maxH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
                     val ratioVideoOriginal = if (videoAncho > 0 && videoAlto > 0) {
@@ -722,167 +733,180 @@ fun EditorVideoPantalla(
                     }
                 }
 
-                // Panel inferior
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        when (herramienta) {
-                            HerramientaVideo.CORTAR -> PanelCortarVideo(
-                                duracionMs = duracionMs,
-                                sliderInicioMs = sliderInicioMs,
-                                sliderFinMs = sliderFinMs,
-                                posicionActualMs = posicionActualMs,
-                                reproduciendo = reproduciendo,
-                                alAlternarPlay = { reproduciendo = !reproduciendo },
-                                alCambiarRango = { ini, fin ->
-                                    sliderInicioMs = ini
-                                    sliderFinMs = fin
-                                },
-                                alFinalizarRango = {
-                                    inicioMs = sliderInicioMs
-                                    finMs = sliderFinMs
-                                    exoPlayer.seekTo(sliderInicioMs)
-                                    posicionActualMs = sliderInicioMs
-                                }
-                            )
-                            HerramientaVideo.FORMATO -> PanelFormatoVideo(
-                                proporcion = proporcion,
-                                silenciarAudio = silenciarAudio,
-                                perfilCompresion = perfilCompresion,
-                                duracionRecorteMs = (finMs - inicioMs).coerceAtLeast(if (duracionMs > 0L) duracionMs else 0L),
-                                pesoOriginalBytes = pesoOriginalBytes,
-                                alElegirProporcion = { proporcion = it },
-                                alRotar = { rotacionGrados = (rotacionGrados + 90) % 360 },
-                                alAlternarSilencio = { silenciarAudio = !silenciarAudio },
-                                alElegirPerfil = { nuevo ->
-                                    perfilCompresion = nuevo
-                                    alCambiarPerfil(nuevo)
-                                }
-                            )
-                            HerramientaVideo.FILTROS -> Row(
+                        // Panel inferior acotado al 50% del área útil; contenido con scroll y pestañas fijas
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = maxPanelInferiorDp)
+                                .testTag("video_editor_panel_inferior"),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                FiltroVideo.entries.forEach { opcion ->
-                                    FilterChip(
-                                        selected = filtro == opcion,
-                                        onClick = { filtro = opcion },
-                                        label = { Text(stringResource(opcion.etiquetaRes)) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                        ),
-                                        modifier = Modifier.testTag("video_filtro_${opcion.name.lowercase()}")
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f, fill = false)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    when (herramienta) {
+                                        HerramientaVideo.CORTAR -> PanelCortarVideo(
+                                            duracionMs = duracionMs,
+                                            sliderInicioMs = sliderInicioMs,
+                                            sliderFinMs = sliderFinMs,
+                                            posicionActualMs = posicionActualMs,
+                                            reproduciendo = reproduciendo,
+                                            alAlternarPlay = { reproduciendo = !reproduciendo },
+                                            alCambiarRango = { ini, fin ->
+                                                sliderInicioMs = ini
+                                                sliderFinMs = fin
+                                            },
+                                            alFinalizarRango = {
+                                                inicioMs = sliderInicioMs
+                                                finMs = sliderFinMs
+                                                exoPlayer.seekTo(sliderInicioMs)
+                                                posicionActualMs = sliderInicioMs
+                                            }
+                                        )
+                                        HerramientaVideo.FORMATO -> PanelFormatoVideo(
+                                            proporcion = proporcion,
+                                            silenciarAudio = silenciarAudio,
+                                            perfilCompresion = perfilCompresion,
+                                            duracionRecorteMs = (finMs - inicioMs).coerceAtLeast(if (duracionMs > 0L) duracionMs else 0L),
+                                            pesoOriginalBytes = pesoOriginalBytes,
+                                            alElegirProporcion = { proporcion = it },
+                                            alRotar = { rotacionGrados = (rotacionGrados + 90) % 360 },
+                                            alAlternarSilencio = { silenciarAudio = !silenciarAudio },
+                                            alElegirPerfil = { nuevo ->
+                                                perfilCompresion = nuevo
+                                                alCambiarPerfil(nuevo)
+                                            }
+                                        )
+                                        HerramientaVideo.FILTROS -> Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            FiltroVideo.entries.forEach { opcion ->
+                                                FilterChip(
+                                                    selected = filtro == opcion,
+                                                    onClick = { filtro = opcion },
+                                                    label = { Text(stringResource(opcion.etiquetaRes)) },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                                    ),
+                                                    modifier = Modifier.testTag("video_filtro_${opcion.name.lowercase()}")
+                                                )
+                                            }
+                                        }
+                                        HerramientaVideo.TEXTO -> PanelTextoVideo(
+                                            textos = textos,
+                                            textoSeleccionadoId = textoSeleccionadoId,
+                                            inicioTotalMs = inicioMs,
+                                            finTotalMs = max(inicioMs + 1000L, if (finMs > inicioMs) finMs else duracionMs),
+                                            posicionActualMs = posicionActualMs,
+                                            reproduciendo = reproduciendo,
+                                            alAlternarPlay = { reproduciendo = !reproduciendo },
+                                            alBuscarTiempo = { destinoMs ->
+                                                val clamped = destinoMs.coerceIn(
+                                                    inicioMs.coerceAtLeast(0L),
+                                                    max(inicioMs, if (finMs > inicioMs) finMs else duracionMs)
+                                                )
+                                                exoPlayer.seekTo(clamped)
+                                                posicionActualMs = clamped
+                                            },
+                                            alAgregar = {
+                                                val limiteFin = max(inicioMs + 1000L, if (finMs > inicioMs) finMs else duracionMs)
+                                                val nuevo = MotorEditorVideo.crearTextoVideoInicial(
+                                                    id = siguienteIdTexto,
+                                                    posicionActualMs = posicionActualMs,
+                                                    inicioPermitidoMs = inicioMs,
+                                                    finPermitidoMs = limiteFin,
+                                                    duracionTotalMs = max(duracionMs, limiteFin),
+                                                    indiceExistente = textos.size,
+                                                    textoInicial = textoPorDefecto
+                                                )
+                                                siguienteIdTexto++
+                                                textos = textos + nuevo
+                                                textoSeleccionadoId = nuevo.id
+                                                exoPlayer.seekTo(nuevo.inicioMs)
+                                                posicionActualMs = nuevo.inicioMs
+                                            },
+                                            alSeleccionar = { id ->
+                                                textoSeleccionadoId = id
+                                                textos.firstOrNull { it.id == id }?.let { sel ->
+                                                    exoPlayer.seekTo(sel.inicioMs)
+                                                    posicionActualMs = sel.inicioMs
+                                                }
+                                            },
+                                            alCambiarTexto = { nuevo ->
+                                                actualizarTextoSeleccionado { it.copy(texto = nuevo) }
+                                            },
+                                            alCambiarColor = { color ->
+                                                actualizarTextoSeleccionado { it.copy(colorArgb = color) }
+                                            },
+                                            alCambiarEscala = { escala ->
+                                                actualizarTextoSeleccionado { it.copy(escala = escala) }
+                                            },
+                                            alActualizarRango = { id, ini, fin ->
+                                                textos = textos.map { if (it.id == id) it.copy(inicioMs = ini, finMs = fin) else it }
+                                            },
+                                            alQuitar = {
+                                                val idSel = textoSeleccionadoId
+                                                val restantes = textos.filterNot { it.id == idSel }
+                                                textos = restantes
+                                                textoSeleccionadoId = restantes.lastOrNull()?.id
+                                            }
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    TabVideo(
+                                        icono = Icons.Outlined.ContentCut,
+                                        etiqueta = stringResource(R.string.video_editor_tab_cortar),
+                                        seleccionado = herramienta == HerramientaVideo.CORTAR,
+                                        etiquetaPrueba = "video_tab_cortar",
+                                        modifier = Modifier.weight(1f),
+                                        alPulsar = { herramienta = HerramientaVideo.CORTAR }
+                                    )
+                                    TabVideo(
+                                        icono = Icons.Outlined.AspectRatio,
+                                        etiqueta = stringResource(R.string.video_editor_tab_formato),
+                                        seleccionado = herramienta == HerramientaVideo.FORMATO,
+                                        etiquetaPrueba = "video_tab_formato",
+                                        modifier = Modifier.weight(1f),
+                                        alPulsar = { herramienta = HerramientaVideo.FORMATO }
+                                    )
+                                    TabVideo(
+                                        icono = Icons.Outlined.AutoAwesome,
+                                        etiqueta = stringResource(R.string.video_editor_tab_filtros),
+                                        seleccionado = herramienta == HerramientaVideo.FILTROS,
+                                        etiquetaPrueba = "video_tab_filtros",
+                                        modifier = Modifier.weight(1f),
+                                        alPulsar = { herramienta = HerramientaVideo.FILTROS }
+                                    )
+                                    TabVideo(
+                                        icono = Icons.Outlined.TextFields,
+                                        etiqueta = stringResource(R.string.editor_tab_texto),
+                                        seleccionado = herramienta == HerramientaVideo.TEXTO,
+                                        etiquetaPrueba = "video_tab_texto",
+                                        modifier = Modifier.weight(1f),
+                                        alPulsar = { herramienta = HerramientaVideo.TEXTO }
                                     )
                                 }
                             }
-                            HerramientaVideo.TEXTO -> PanelTextoVideo(
-                                textos = textos,
-                                textoSeleccionadoId = textoSeleccionadoId,
-                                inicioTotalMs = inicioMs,
-                                finTotalMs = max(inicioMs + 1000L, if (finMs > inicioMs) finMs else duracionMs),
-                                posicionActualMs = posicionActualMs,
-                                reproduciendo = reproduciendo,
-                                alAlternarPlay = { reproduciendo = !reproduciendo },
-                                alBuscarTiempo = { destinoMs ->
-                                    val clamped = destinoMs.coerceIn(
-                                        inicioMs.coerceAtLeast(0L),
-                                        max(inicioMs, if (finMs > inicioMs) finMs else duracionMs)
-                                    )
-                                    exoPlayer.seekTo(clamped)
-                                    posicionActualMs = clamped
-                                },
-                                alAgregar = {
-                                    val limiteFin = max(inicioMs + 1000L, if (finMs > inicioMs) finMs else duracionMs)
-                                    val nuevo = MotorEditorVideo.crearTextoVideoInicial(
-                                        id = siguienteIdTexto,
-                                        posicionActualMs = posicionActualMs,
-                                        inicioPermitidoMs = inicioMs,
-                                        finPermitidoMs = limiteFin,
-                                        duracionTotalMs = max(duracionMs, limiteFin),
-                                        indiceExistente = textos.size,
-                                        textoInicial = textoPorDefecto
-                                    )
-                                    siguienteIdTexto++
-                                    textos = textos + nuevo
-                                    textoSeleccionadoId = nuevo.id
-                                    exoPlayer.seekTo(nuevo.inicioMs)
-                                    posicionActualMs = nuevo.inicioMs
-                                },
-                                alSeleccionar = { id ->
-                                    textoSeleccionadoId = id
-                                    textos.firstOrNull { it.id == id }?.let { sel ->
-                                        exoPlayer.seekTo(sel.inicioMs)
-                                        posicionActualMs = sel.inicioMs
-                                    }
-                                },
-                                alCambiarTexto = { nuevo ->
-                                    actualizarTextoSeleccionado { it.copy(texto = nuevo) }
-                                },
-                                alCambiarColor = { color ->
-                                    actualizarTextoSeleccionado { it.copy(colorArgb = color) }
-                                },
-                                alCambiarEscala = { escala ->
-                                    actualizarTextoSeleccionado { it.copy(escala = escala) }
-                                },
-                                alActualizarRango = { id, ini, fin ->
-                                    textos = textos.map { if (it.id == id) it.copy(inicioMs = ini, finMs = fin) else it }
-                                },
-                                alQuitar = {
-                                    val idSel = textoSeleccionadoId
-                                    val restantes = textos.filterNot { it.id == idSel }
-                                    textos = restantes
-                                    textoSeleccionadoId = restantes.lastOrNull()?.id
-                                }
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            TabVideo(
-                                icono = Icons.Outlined.ContentCut,
-                                etiqueta = stringResource(R.string.video_editor_tab_cortar),
-                                seleccionado = herramienta == HerramientaVideo.CORTAR,
-                                etiquetaPrueba = "video_tab_cortar",
-                                modifier = Modifier.weight(1f),
-                                alPulsar = { herramienta = HerramientaVideo.CORTAR }
-                            )
-                            TabVideo(
-                                icono = Icons.Outlined.AspectRatio,
-                                etiqueta = stringResource(R.string.video_editor_tab_formato),
-                                seleccionado = herramienta == HerramientaVideo.FORMATO,
-                                etiquetaPrueba = "video_tab_formato",
-                                modifier = Modifier.weight(1f),
-                                alPulsar = { herramienta = HerramientaVideo.FORMATO }
-                            )
-                            TabVideo(
-                                icono = Icons.Outlined.AutoAwesome,
-                                etiqueta = stringResource(R.string.video_editor_tab_filtros),
-                                seleccionado = herramienta == HerramientaVideo.FILTROS,
-                                etiquetaPrueba = "video_tab_filtros",
-                                modifier = Modifier.weight(1f),
-                                alPulsar = { herramienta = HerramientaVideo.FILTROS }
-                            )
-                            TabVideo(
-                                icono = Icons.Outlined.TextFields,
-                                etiqueta = stringResource(R.string.editor_tab_texto),
-                                seleccionado = herramienta == HerramientaVideo.TEXTO,
-                                etiquetaPrueba = "video_tab_texto",
-                                modifier = Modifier.weight(1f),
-                                alPulsar = { herramienta = HerramientaVideo.TEXTO }
-                            )
                         }
                     }
                 }
@@ -1064,9 +1088,7 @@ private fun PanelTextoVideo(
 ) {
     val sel = textos.firstOrNull { it.id == textoSeleccionadoId }
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
@@ -1307,4 +1329,15 @@ private fun aplicarFiltroRenderEffect(view: TextureView, matriz: ColorMatrix?) {
         RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(it))
     }
     view.setRenderEffect(efecto)
+}
+
+internal const val FRACCION_MAX_PANEL_VIDEO = 0.5f
+
+/**
+ * Calcula el alto máximo permitido para el panel inferior del editor de video
+ * asegurando que la vista previa superior conserve siempre al menos el 50% disponible.
+ */
+internal fun calcularAltoMaximoPanelInferiorDp(altoDisponibleDp: Float): Float {
+    if (altoDisponibleDp <= 0f) return 0f
+    return altoDisponibleDp * FRACCION_MAX_PANEL_VIDEO
 }

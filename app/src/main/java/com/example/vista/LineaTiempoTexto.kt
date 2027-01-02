@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,6 +83,27 @@ fun LineaTiempoTexto(
     val alBuscarRef = rememberUpdatedState(alBuscarTiempo)
     val safeInicioRef = rememberUpdatedState(safeInicio)
     val safeFinRef = rememberUpdatedState(safeFin)
+    val estadoScrollPistas = rememberScrollState()
+
+    val indiceSeleccionado = remember(textos, textoSeleccionadoId) {
+        textos.indexOfFirst { it.id == textoSeleccionadoId }
+    }
+    val altoPistaPx = with(densidad) { ALTO_PISTA_TIMELINE_DP.dp.toPx() }
+    val separacionPistaPx = with(densidad) { ESPACIO_PISTAS_TIMELINE_DP.dp.toPx() }
+    val altoVentanaPx = with(densidad) { ALTO_VENTANA_DOS_PISTAS_DP.dp.toPx() }
+
+    LaunchedEffect(indiceSeleccionado, textos.size) {
+        if (indiceSeleccionado >= 0 && textos.size > MAX_PISTAS_VISIBLES_TIMELINE) {
+            val destino = calcularOffsetScrollPistaPx(
+                indice = indiceSeleccionado,
+                totalPistas = textos.size,
+                altoPistaPx = altoPistaPx,
+                separacionPx = separacionPistaPx,
+                altoVentanaPx = altoVentanaPx
+            )
+            estadoScrollPistas.animateScrollTo(destino)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -187,15 +209,15 @@ fun LineaTiempoTexto(
                         }
                     }
 
-                    // Pistas apiladas de textos
+                    // Pistas apiladas de textos (máximo 2 visibles con scroll interno)
                     if (textos.isNotEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 152.dp)
-                                .verticalScroll(rememberScrollState())
-                                .padding(vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                .heightIn(max = ALTO_VENTANA_DOS_PISTAS_DP.dp)
+                                .verticalScroll(estadoScrollPistas)
+                                .padding(vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(ESPACIO_PISTAS_TIMELINE_DP.dp)
                         ) {
                             textos.forEachIndexed { indice, capa ->
                                 val seleccionado = capa.id == textoSeleccionadoId
@@ -243,9 +265,14 @@ fun LineaTiempoTexto(
         }
 
         Text(
-            text = stringResource(R.string.video_timeline_ayuda),
+            text = if (textos.size > MAX_PISTAS_VISIBLES_TIMELINE) {
+                stringResource(R.string.video_timeline_mas_pistas, textos.size)
+            } else {
+                stringResource(R.string.video_timeline_ayuda)
+            },
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("video_timeline_estado_pistas")
         )
     }
 }
@@ -411,4 +438,29 @@ private fun calcularPasoMarcasMs(duracionMs: Long): Long {
         duracionMs <= 180_000L -> 30_000L
         else -> 60_000L
     }
+}
+
+internal const val MAX_PISTAS_VISIBLES_TIMELINE = 2
+internal const val ALTO_PISTA_TIMELINE_DP = 48f
+internal const val ESPACIO_PISTAS_TIMELINE_DP = 2f
+internal const val ALTO_VENTANA_DOS_PISTAS_DP = 102f
+
+/**
+ * Calcula el desplazamiento vertical en píxeles para mostrar la pista seleccionada
+ * dentro de la ventana fija de 2 pistas visibles, acotado al rango desplazable.
+ */
+internal fun calcularOffsetScrollPistaPx(
+    indice: Int,
+    totalPistas: Int,
+    altoPistaPx: Float,
+    separacionPx: Float,
+    altoVentanaPx: Float
+): Int {
+    if (totalPistas <= MAX_PISTAS_VISIBLES_TIMELINE || indice <= 0) return 0
+    val paso = (altoPistaPx + separacionPx).coerceAtLeast(1f)
+    val altoTotal = (totalPistas * altoPistaPx) + ((totalPistas - 1).coerceAtLeast(0) * separacionPx)
+    val maxScroll = (altoTotal - altoVentanaPx).coerceAtLeast(0f)
+    val indiceSeguro = indice.coerceIn(0, totalPistas - 1)
+    val posicionPista = indiceSeguro * paso
+    return (posicionPista - altoVentanaPx + altoPistaPx).coerceIn(0f, maxScroll).roundToInt()
 }

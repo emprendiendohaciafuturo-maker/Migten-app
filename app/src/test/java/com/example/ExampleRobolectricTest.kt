@@ -546,4 +546,42 @@ class ExampleRobolectricTest {
         // ActivityResultRegistry genera requestCodes >= 0x00010000; fragment 1.2.5 fallaba aqui.
         actividad.startActivityForResult(android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).setType("audio/*"), 0x00010042, null)
     }
+
+    @Test
+    fun editorVideoGarantizaMitadDisponibleYDosPistasEnTimeline() {
+        listOf(520f, 700f, 880f).forEach { altoDisponible ->
+            val maxPanel = com.example.vista.calcularAltoMaximoPanelInferiorDp(altoDisponible)
+            val previewMinima = altoDisponible - maxPanel
+            assertTrue(previewMinima >= altoDisponible * 0.5f - 0.01f)
+            assertEquals(altoDisponible * 0.5f, maxPanel, 0.01f)
+        }
+        assertEquals(0f, com.example.vista.calcularAltoMaximoPanelInferiorDp(0f), 0.001f)
+
+        assertEquals(2, com.example.vista.MAX_PISTAS_VISIBLES_TIMELINE)
+        // Con 2 pistas o menos no hay scroll
+        assertEquals(
+            0,
+            com.example.vista.calcularOffsetScrollPistaPx(
+                indice = 1,
+                totalPistas = 2,
+                altoPistaPx = 48f,
+                separacionPx = 2f,
+                altoVentanaPx = 102f
+            )
+        )
+        // Con 5 pistas, seleccionar la última desplaza hasta el máximo válido
+        val offsetUltima = com.example.vista.calcularOffsetScrollPistaPx(
+            indice = 4,
+            totalPistas = 5,
+            altoPistaPx = 48f,
+            separacionPx = 2f,
+            altoVentanaPx = 102f
+        )
+        val altoTotal5 = 5f * 48f + 4f * 2f
+        assertEquals((altoTotal5 - 102f).toInt(), offsetUltima)
+        assertTrue(offsetUltima > 0)
+
+        assertEquals(5, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.4", BuildConfig.VERSION_NAME)
+    }
 }

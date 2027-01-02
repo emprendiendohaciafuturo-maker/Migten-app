@@ -128,6 +128,7 @@
     <string name="video_texto_agregar_en">Agregar en %1$s</string>
     <string name="video_texto_por_defecto">Texto</string>
     <string name="video_timeline_ayuda">Toca la regla para mover el video; arrastra un bloque o sus bordes</string>
+    <string name="video_timeline_mas_pistas">%1$d textos · desliza la lista para ver más</string>
     <string name="editor_texto_agregar">Agregar texto</string>
     <string name="editor_texto_por_defecto">Texto</string>
     <string name="editor_texto_lista_vacia">Toca Agregar texto para colocar uno o más textos sobre la foto.</string>
