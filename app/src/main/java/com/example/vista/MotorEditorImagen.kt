@@ -18,22 +18,45 @@ import android.media.ExifInterface
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.example.R
+import com.example.datos.PerfilCompresion
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 enum class HerramientaEditor {
     RECORTAR,
     ROTAR,
     TEXTO,
     IMAGEN,
+    FIGURAS,
     DIBUJO,
     PIXELADO,
     EFECTOS
 }
+
+enum class TipoFigura(val etiquetaRes: Int) {
+    RECTANGULO(R.string.editor_figura_rectangulo),
+    CIRCULO(R.string.editor_figura_circulo),
+    LINEA(R.string.editor_figura_linea),
+    FLECHA(R.string.editor_figura_flecha)
+}
+
+data class FiguraImagen(
+    val tipo: TipoFigura,
+    val x1: Float,
+    val y1: Float,
+    val x2: Float,
+    val y2: Float,
+    val colorArgb: Int = AndroidColor.WHITE,
+    val relleno: Boolean = false,
+    val grosorNorm: Float = 0.012f
+)
 
 enum class ProporcionRecorte(val ratio: Float?, val etiquetaRes: Int) {
     LIBRE(null, R.string.editor_proporcion_libre),
@@ -112,6 +135,7 @@ data class EstadoEdicionImagen(
     val recorte: RectNormalizado = RectNormalizado(),
     val efecto: EfectoImagen = EfectoImagen.ORIGINAL,
     val textos: List<TextoImagen> = emptyList(),
+    val figuras: List<FiguraImagen> = emptyList(),
     val trazosLibres: List<TrazoLibre> = emptyList(),
     val trazosPixelados: List<TrazoPixelado> = emptyList(),
     val imagenSuperpuesta: ImagenSuperpuesta? = null
@@ -485,7 +509,8 @@ object MotorEditorImagen {
         bitmapPixelado: Bitmap?,
         bitmapSuperpuesto: Bitmap?,
         trazoLibreActivo: TrazoLibre? = null,
-        trazoPixeladoActivo: TrazoPixelado? = null
+        trazoPixeladoActivo: TrazoPixelado? = null,
+        figuraActiva: FiguraImagen? = null
     ) {
         val minDim = min(ancho, alto)
 
@@ -551,6 +576,15 @@ object MotorEditorImagen {
             )
             val pincelImg = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             canvas.drawBitmap(bitmapSuperpuesto, null, rect, pincelImg)
+        }
+
+        val todasFiguras = if (figuraActiva != null) {
+            estado.figuras + figuraActiva
+        } else {
+            estado.figuras
+        }
+        todasFiguras.forEach { figura ->
+            dibujarFigura(canvas, ancho, alto, figura)
         }
 
         estado.textos.forEach { capa ->
@@ -625,6 +659,47 @@ object MotorEditorImagen {
         return ruta
     }
 
+    private fun dibujarFigura(canvas: Canvas, ancho: Float, alto: Float, figura: FiguraImagen) {
+        val minDim = min(ancho, alto)
+        val x1 = figura.x1 * ancho
+        val y1 = figura.y1 * alto
+        val x2 = figura.x2 * ancho
+        val y2 = figura.y2 * alto
+        val trazo = max(2f, figura.grosorNorm * minDim)
+        val pincel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = figura.colorArgb
+            strokeWidth = trazo
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            style = if (figura.relleno && (figura.tipo == TipoFigura.RECTANGULO || figura.tipo == TipoFigura.CIRCULO)) {
+                Paint.Style.FILL
+            } else {
+                Paint.Style.STROKE
+            }
+        }
+        val izq = min(x1, x2)
+        val arriba = min(y1, y2)
+        val der = max(x1, x2)
+        val abajo = max(y1, y2)
+        when (figura.tipo) {
+            TipoFigura.RECTANGULO -> canvas.drawRect(RectF(izq, arriba, der, abajo), pincel)
+            TipoFigura.CIRCULO -> canvas.drawOval(RectF(izq, arriba, der, abajo), pincel)
+            TipoFigura.LINEA -> canvas.drawLine(x1, y1, x2, y2, pincel)
+            TipoFigura.FLECHA -> {
+                canvas.drawLine(x1, y1, x2, y2, pincel)
+                val angulo = atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
+                val largoPunta = max(trazo * 3.8f, minDim * 0.045f)
+                val apertura = 0.48
+                val ax1 = x2 - (largoPunta * cos(angulo - apertura)).toFloat()
+                val ay1 = y2 - (largoPunta * sin(angulo - apertura)).toFloat()
+                val ax2 = x2 - (largoPunta * cos(angulo + apertura)).toFloat()
+                val ay2 = y2 - (largoPunta * sin(angulo + apertura)).toFloat()
+                canvas.drawLine(x2, y2, ax1, ay1, pincel)
+                canvas.drawLine(x2, y2, ax2, ay2, pincel)
+            }
+        }
+    }
+
     fun cargarBitmapEscalado(contexto: Context, uri: Uri, tamMax: Int): Bitmap? {
         return runCatching {
             val opcionesLimites = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -672,14 +747,36 @@ object MotorEditorImagen {
         }.getOrNull()
     }
 
+    fun limpiarMetadatosExifYComprimir(
+        contexto: Context,
+        uriOrigen: Uri,
+        perfil: PerfilCompresion
+    ): Uri? {
+        return runCatching {
+            val limpio = cargarBitmapEscalado(contexto, uriOrigen, tamMax = perfil.maxDimImagen)
+                ?: return null
+            val carpeta = File(contexto.cacheDir, "fotos_camara").apply { mkdirs() }
+            val archivo = File.createTempFile("limpia_", ".jpg", carpeta)
+            FileOutputStream(archivo).use { salida ->
+                limpio.compress(Bitmap.CompressFormat.JPEG, perfil.calidadJpeg, salida)
+            }
+            FileProvider.getUriForFile(
+                contexto,
+                "${contexto.packageName}.proveedor_archivos",
+                archivo
+            )
+        }.getOrNull()
+    }
+
     fun exportarImagenEditada(
         contexto: Context,
         uriOrigen: Uri,
         estado: EstadoEdicionImagen,
-        bitmapSuperpuesto: Bitmap?
+        bitmapSuperpuesto: Bitmap?,
+        perfil: PerfilCompresion = PerfilCompresion.EQUILIBRADO
     ): Uri? {
         return runCatching {
-            val base = cargarBitmapEscalado(contexto, uriOrigen, tamMax = 2048) ?: return null
+            val base = cargarBitmapEscalado(contexto, uriOrigen, tamMax = perfil.maxDimImagen) ?: return null
             val transformado = transformarBitmap(
                 base,
                 estado.rotacionGrados,
@@ -726,7 +823,7 @@ object MotorEditorImagen {
             val carpeta = File(contexto.cacheDir, "fotos_camara").apply { mkdirs() }
             val archivo = File.createTempFile("editada_", ".jpg", carpeta)
             FileOutputStream(archivo).use { salida ->
-                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 92, salida)
+                finalBitmap.compress(Bitmap.CompressFormat.JPEG, perfil.calidadJpeg, salida)
             }
             FileProvider.getUriForFile(
                 contexto,

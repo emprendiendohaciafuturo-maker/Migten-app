@@ -56,6 +56,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.Collections
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,7 +68,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -73,6 +79,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -158,6 +170,11 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
     val mensajeDescargaImagenIniciada = stringResource(R.string.descarga_imagen_iniciada)
     val mensajeDescargaImagenGuardada = stringResource(R.string.descarga_imagen_guardada)
     val mensajeDescargaError = stringResource(R.string.descarga_error)
+    val mensajeBorradorGuardado = stringResource(R.string.editor_borrador_guardado)
+    val tituloPromptBloqueo = stringResource(R.string.bloqueo_prompt_titulo)
+    val subtituloPromptBloqueo = stringResource(R.string.bloqueo_prompt_subtitulo)
+
+    var mostrarMenuRapido by remember { mutableStateOf(false) }
 
     val mostrarMensaje: (String) -> Unit = { texto ->
         alcance.launch { estadoSnackbar.showSnackbar(texto) }
@@ -215,9 +232,20 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
         }
     }
 
+    LaunchedEffect(Unit) {
+        controlador.eventoMensaje.collect { mensaje ->
+            estadoSnackbar.showSnackbar(mensaje)
+        }
+    }
+
     val editorVisible = estado.imagenEnEdicion != null ||
         estado.videoEnEdicion != null ||
-        estado.audioParaConvertir != null
+        estado.audioParaConvertir != null ||
+        estado.mostrarAjustes ||
+        estado.mostrarGaleria ||
+        estado.mostrarCreadorImagen ||
+        estado.mostrarCollage ||
+        estado.appBloqueada
     BackHandler(
         enabled = !editorVisible && estado.estadoCarga == EstadoCarga.MostrandoWeb && estado.puedeVolver
     ) {
@@ -291,7 +319,50 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
                     alReintentar = { controlador.reintentarConexion() }
                 )
             }
+
+            if (!editorVisible && estado.estadoCarga == EstadoCarga.MostrandoWeb && estado.solicitudArchivo == null) {
+                SmallFloatingActionButton(
+                    onClick = { mostrarMenuRapido = true },
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 20.dp)
+                        .size(48.dp)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                        .testTag("boton_menu_rapido")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = stringResource(R.string.menu_rapido_titulo),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
         }
+    }
+
+    if (mostrarMenuRapido) {
+        MenuRapidoMigtenModal(
+            alCrearImagen = {
+                mostrarMenuRapido = false
+                controlador.abrirCreadorImagen()
+            },
+            alCrearCollage = {
+                mostrarMenuRapido = false
+                controlador.abrirCollage()
+            },
+            alAbrirGaleria = {
+                mostrarMenuRapido = false
+                controlador.abrirGaleria()
+            },
+            alAbrirAjustes = {
+                mostrarMenuRapido = false
+                controlador.abrirAjustes()
+            },
+            alCerrar = { mostrarMenuRapido = false }
+        )
     }
 
     val solicitudActiva = estado.solicitudArchivo
@@ -300,6 +371,10 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
             solicitud = solicitudActiva,
             alSeleccionar = { uris -> controlador.procesarArchivosSeleccionados(uris) },
             alElegirAudioComoVideo = { uriAudio -> controlador.iniciarConversionAudio(uriAudio) },
+            alCrearImagen = { controlador.abrirCreadorImagen() },
+            alCrearCollage = { controlador.abrirCollage() },
+            alAbrirGaleria = { controlador.abrirGaleria() },
+            alAbrirAjustes = { controlador.abrirAjustes() },
             alCancelar = { controlador.cancelarFlujoArchivo() },
             alMostrarMensaje = mostrarMensaje
         )
@@ -317,6 +392,12 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
     if (uriEditando != null) {
         EditorImagenPantalla(
             uriImagen = uriEditando,
+            estadoInicial = estado.estadoEditorInicial,
+            perfilInicial = estado.perfilCompresion,
+            alCambiarPerfil = { controlador.cambiarPerfilCompresion(it) },
+            alGuardarBorrador = { estadoEd ->
+                controlador.guardarBorradorActual(uriEditando, estadoEd, mensajeBorradorGuardado)
+            },
             alConfirmar = { uriEditada -> controlador.entregarImagenEditada(uriEditada) },
             alCancelar = { controlador.cancelarFlujoArchivo() },
             alMostrarError = mostrarMensaje
@@ -335,6 +416,8 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
     if (uriVideoEditando != null) {
         EditorVideoPantalla(
             uriVideo = uriVideoEditando,
+            perfilInicial = estado.perfilCompresion,
+            alCambiarPerfil = { controlador.cambiarPerfilCompresion(it) },
             alConfirmar = { uriEditada -> controlador.entregarVideoEditado(uriEditada) },
             alSubirOriginal = { controlador.subirVideoSinEditar() },
             alCancelar = { controlador.cancelarFlujoArchivo() },
@@ -346,9 +429,61 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
     if (uriAudioConvirtiendo != null) {
         AudioAVideoPantalla(
             uriAudio = uriAudioConvirtiendo,
+            perfilInicial = estado.perfilCompresion,
+            alCambiarPerfil = { controlador.cambiarPerfilCompresion(it) },
             alConfirmar = { uriMp4 -> controlador.entregarAudioComoVideo(uriMp4) },
             alCancelar = { controlador.cancelarFlujoArchivo() },
             alMostrarError = mostrarMensaje
+        )
+    }
+
+    if (estado.mostrarCreadorImagen) {
+        CreadorImagenPantalla(
+            alAbrirEditor = { uriBase, estadoInicial ->
+                controlador.abrirEditorConEstado(uriBase, estadoInicial)
+            },
+            alCerrar = { controlador.cerrarCreadorImagen() },
+            alMostrarError = mostrarMensaje
+        )
+    }
+
+    if (estado.mostrarCollage) {
+        CollagePantalla(
+            urisIniciales = estado.urisCollageIniciales,
+            perfilInicial = estado.perfilCompresion,
+            alCambiarPerfil = { controlador.cambiarPerfilCompresion(it) },
+            alEditarCollage = { uriCollage ->
+                controlador.abrirEditorConEstado(uriCollage, EstadoEdicionImagen())
+            },
+            alUsarCollage = { uriCollage -> controlador.entregarCollage(uriCollage) },
+            alCerrar = { controlador.cerrarCollage() },
+            alMostrarError = mostrarMensaje
+        )
+    }
+
+    if (estado.mostrarGaleria) {
+        GaleriaInternaPantalla(
+            hayCallbackSubida = estado.hayCallbackSubida,
+            alSubirArchivo = { uri, _ -> controlador.entregarArchivoDesdeGaleria(uri) },
+            alRetomarBorrador = { uri, estadoBorrador ->
+                controlador.abrirEditorConEstado(uri, estadoBorrador)
+            },
+            alCerrar = { controlador.cerrarGaleria() },
+            alMostrarMensaje = mostrarMensaje
+        )
+    }
+
+    if (estado.mostrarAjustes) {
+        AjustesPantalla(
+            eliminarExifActivo = estado.eliminarExifAlSubir,
+            bloqueoActivo = estado.bloqueoAppActivo,
+            perfilCompresion = estado.perfilCompresion,
+            alCambiarExif = { controlador.cambiarEliminarExif(it) },
+            alCambiarBloqueo = { controlador.cambiarBloqueoApp(it) },
+            alCambiarPerfil = { controlador.cambiarPerfilCompresion(it) },
+            alAbrirAjustesBateria = { abrirAjustesBateria(contexto) },
+            alCerrar = { controlador.cerrarAjustes() },
+            alMostrarMensaje = mostrarMensaje
         )
     }
 
@@ -372,7 +507,7 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
     }
 
     val infoActualizacion = estado.actualizacionDisponible
-    if (infoActualizacion != null) {
+    if (infoActualizacion != null && !estado.appBloqueada) {
         DialogoActualizacionDisponible(
             info = infoActualizacion,
             alCerrar = { controlador.descartarAvisoActualizacion() }
@@ -391,6 +526,137 @@ fun PantallaMigten(controlador: ControladorPrincipal) {
                 alcance.launch { AlmacenPreferencias.marcarAvisoBateriaMostrado(contexto) }
             }
         )
+    }
+
+    if (estado.appBloqueada) {
+        val solicitarDesbloqueo = {
+            val actividad = contexto as? FragmentActivity
+            if (actividad != null && GestorBloqueoApp.estaDisponible(contexto)) {
+                GestorBloqueoApp.solicitarAutenticacion(
+                    actividad = actividad,
+                    titulo = tituloPromptBloqueo,
+                    subtitulo = subtituloPromptBloqueo,
+                    alExito = { controlador.desbloquearApp() }
+                )
+            } else {
+                controlador.desbloquearApp()
+            }
+        }
+        LaunchedEffect(Unit) {
+            solicitarDesbloqueo()
+        }
+        PantallaBloqueoApp(alDesbloquear = solicitarDesbloqueo)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MenuRapidoMigtenModal(
+    alCrearImagen: () -> Unit,
+    alCrearCollage: () -> Unit,
+    alAbrirGaleria: () -> Unit,
+    alAbrirAjustes: () -> Unit,
+    alCerrar: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = alCerrar,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.menu_rapido_titulo),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = stringResource(R.string.menu_rapido_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            FilaMenuRapido(
+                icono = Icons.Outlined.Brush,
+                titulo = stringResource(R.string.opcion_crear_imagen),
+                descripcion = stringResource(R.string.opcion_crear_imagen_desc),
+                etiqueta = "rapido_crear_imagen",
+                alPulsar = alCrearImagen
+            )
+            FilaMenuRapido(
+                icono = Icons.Outlined.Collections,
+                titulo = stringResource(R.string.opcion_crear_collage),
+                descripcion = stringResource(R.string.opcion_crear_collage_desc),
+                etiqueta = "rapido_crear_collage",
+                alPulsar = alCrearCollage
+            )
+            FilaMenuRapido(
+                icono = Icons.Outlined.Collections,
+                titulo = stringResource(R.string.opcion_acceso_galeria),
+                descripcion = stringResource(R.string.atajo_galeria_largo),
+                etiqueta = "rapido_galeria",
+                alPulsar = alAbrirGaleria
+            )
+            FilaMenuRapido(
+                icono = Icons.Outlined.Settings,
+                titulo = stringResource(R.string.opcion_acceso_ajustes),
+                descripcion = stringResource(R.string.atajo_ajustes_largo),
+                etiqueta = "rapido_ajustes",
+                alPulsar = alAbrirAjustes
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilaMenuRapido(
+    icono: ImageVector,
+    titulo: String,
+    descripcion: String,
+    etiqueta: String,
+    alPulsar: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = alPulsar)
+            .testTag(etiqueta),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icono,
+                contentDescription = titulo,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = titulo,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = descripcion,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 

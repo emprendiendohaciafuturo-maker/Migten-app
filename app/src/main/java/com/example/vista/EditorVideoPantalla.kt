@@ -105,14 +105,20 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import com.example.R
+import com.example.datos.AlmacenPreferencias
+import com.example.datos.PerfilCompresion
+import com.example.datos.UtilidadMultimedia
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -124,6 +130,8 @@ import kotlin.math.roundToLong
 @Composable
 fun EditorVideoPantalla(
     uriVideo: Uri,
+    perfilInicial: PerfilCompresion = PerfilCompresion.EQUILIBRADO,
+    alCambiarPerfil: (PerfilCompresion) -> Unit = {},
     alConfirmar: (Uri) -> Unit,
     alSubirOriginal: () -> Unit,
     alCancelar: () -> Unit,
@@ -137,6 +145,8 @@ fun EditorVideoPantalla(
     var cargandoMeta by remember(uriVideo) { mutableStateOf(true) }
     var primerFrameListo by remember(uriVideo) { mutableStateOf(false) }
     var duracionMs by remember(uriVideo) { mutableLongStateOf(0L) }
+    var pesoOriginalBytes by remember(uriVideo) { mutableLongStateOf(0L) }
+    var perfilCompresion by remember(perfilInicial) { mutableStateOf(perfilInicial) }
     var videoAncho by remember(uriVideo) { mutableIntStateOf(0) }
     var videoAlto by remember(uriVideo) { mutableIntStateOf(0) }
     var inicioMs by remember(uriVideo) { mutableLongStateOf(0L) }
@@ -175,9 +185,10 @@ fun EditorVideoPantalla(
         cargandoMeta = true
         errorReproduccion = false
         primerFrameListo = false
-        val meta = withContext(Dispatchers.IO) {
-            obtenerMetadatosVideo(contexto, uriVideo)
+        val (meta, peso) = withContext(Dispatchers.IO) {
+            obtenerMetadatosVideo(contexto, uriVideo) to UtilidadMultimedia.obtenerTamanoArchivoBytes(contexto, uriVideo)
         }
+        pesoOriginalBytes = peso
         if (meta.duracionMs > 0L) {
             duracionMs = meta.duracionMs
             inicioMs = 0L
@@ -333,7 +344,23 @@ fun EditorVideoPantalla(
                 .setEffects(Effects(emptyList(), efectosExport))
                 .build()
 
+            val encoderFactory = DefaultEncoderFactory.Builder(contexto)
+                .setRequestedVideoEncoderSettings(
+                    VideoEncoderSettings.Builder()
+                        .setBitrate(perfilCompresion.bitrateVideoMaxBps)
+                        .setiFrameIntervalSeconds(2f)
+                        .build()
+                )
+                .setRequestedAudioEncoderSettings(
+                    AudioEncoderSettings.Builder()
+                        .setBitrate(perfilCompresion.bitrateAudioBps)
+                        .build()
+                )
+                .setEnableFallback(true)
+                .build()
+
             val transformer = Transformer.Builder(contexto)
+                .setEncoderFactory(encoderFactory)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         transformerActivo = null
@@ -729,9 +756,16 @@ fun EditorVideoPantalla(
                             HerramientaVideo.FORMATO -> PanelFormatoVideo(
                                 proporcion = proporcion,
                                 silenciarAudio = silenciarAudio,
+                                perfilCompresion = perfilCompresion,
+                                duracionRecorteMs = (finMs - inicioMs).coerceAtLeast(if (duracionMs > 0L) duracionMs else 0L),
+                                pesoOriginalBytes = pesoOriginalBytes,
                                 alElegirProporcion = { proporcion = it },
                                 alRotar = { rotacionGrados = (rotacionGrados + 90) % 360 },
-                                alAlternarSilencio = { silenciarAudio = !silenciarAudio }
+                                alAlternarSilencio = { silenciarAudio = !silenciarAudio },
+                                alElegirPerfil = { nuevo ->
+                                    perfilCompresion = nuevo
+                                    alCambiarPerfil(nuevo)
+                                }
                             )
                             HerramientaVideo.FILTROS -> Row(
                                 modifier = Modifier
@@ -920,9 +954,13 @@ private fun PanelCortarVideo(
 private fun PanelFormatoVideo(
     proporcion: ProporcionVideo,
     silenciarAudio: Boolean,
+    perfilCompresion: PerfilCompresion,
+    duracionRecorteMs: Long,
+    pesoOriginalBytes: Long,
     alElegirProporcion: (ProporcionVideo) -> Unit,
     alRotar: () -> Unit,
-    alAlternarSilencio: () -> Unit
+    alAlternarSilencio: () -> Unit,
+    alElegirPerfil: (PerfilCompresion) -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -977,6 +1015,33 @@ private fun PanelFormatoVideo(
             modifier = Modifier.testTag("video_editor_silenciar")
         )
     }
+    if (duracionRecorteMs > 0L) {
+        val estimado = AlmacenPreferencias.estimarPesoVideoBytes(
+            duracionMs = duracionRecorteMs,
+            bitrateVideoBps = perfilCompresion.bitrateVideoMaxBps,
+            bitrateAudioBps = if (silenciarAudio) 0 else perfilCompresion.bitrateAudioBps
+        )
+        Text(
+            text = if (pesoOriginalBytes > 0L) {
+                stringResource(
+                    R.string.compresion_peso_original_estimado,
+                    AlmacenPreferencias.formatearPesoBytes(pesoOriginalBytes),
+                    AlmacenPreferencias.formatearPesoBytes(estimado)
+                )
+            } else {
+                stringResource(
+                    R.string.compresion_peso_estimado,
+                    AlmacenPreferencias.formatearPesoBytes(estimado)
+                )
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    SelectorPerfilCompresion(
+        seleccionado = perfilCompresion,
+        alElegir = alElegirPerfil
+    )
 }
 
 @Composable

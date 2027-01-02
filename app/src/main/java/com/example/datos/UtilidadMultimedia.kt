@@ -43,6 +43,26 @@ object UtilidadMultimedia {
         }.getOrNull()
     }
 
+    fun obtenerTamanoArchivoBytes(contexto: Context, uri: Uri): Long {
+        val desdeCursor = runCatching {
+            contexto.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val indice = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (indice >= 0 && !cursor.isNull(indice)) cursor.getLong(indice) else 0L
+                    } else 0L
+                } ?: 0L
+        }.getOrDefault(0L)
+        if (desdeCursor > 0L) return desdeCursor
+        val desdeDescriptor = runCatching {
+            contexto.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
+        }.getOrDefault(0L)
+        if (desdeDescriptor > 0L) return desdeDescriptor
+        return runCatching {
+            if (uri.scheme == "file") File(uri.path.orEmpty()).length() else 0L
+        }.getOrDefault(0L)
+    }
+
     fun esGif(contexto: Context, uri: Uri): Boolean {
         val mime = obtenerMimeType(contexto, uri)
         if (mime == "image/gif") return true
@@ -205,12 +225,18 @@ object UtilidadMultimedia {
                 valores.clear()
                 valores.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(uriDestino, valores, null, null)
+                runCatching {
+                    BibliotecaLocal.registrarDescargaBytes(contexto, bytes, nombre, mimeFinal)
+                }
                 true
             } else {
                 val carpeta = contexto.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
                     ?: return false
                 carpeta.mkdirs()
                 File(carpeta, nombre).writeBytes(bytes)
+                runCatching {
+                    BibliotecaLocal.registrarDescargaBytes(contexto, bytes, nombre, mimeFinal)
+                }
                 true
             }
         }.getOrDefault(false)

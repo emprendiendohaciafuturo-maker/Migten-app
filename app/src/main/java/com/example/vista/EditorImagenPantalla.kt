@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Crop
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.RotateLeft
 import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -93,6 +95,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.datos.AlmacenPreferencias
+import com.example.datos.PerfilCompresion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,6 +104,10 @@ import kotlinx.coroutines.withContext
 @Composable
 fun EditorImagenPantalla(
     uriImagen: Uri,
+    estadoInicial: EstadoEdicionImagen = EstadoEdicionImagen(),
+    perfilInicial: PerfilCompresion = PerfilCompresion.EQUILIBRADO,
+    alCambiarPerfil: (PerfilCompresion) -> Unit = {},
+    alGuardarBorrador: ((EstadoEdicionImagen) -> Unit)? = null,
     alConfirmar: (Uri) -> Unit,
     alCancelar: () -> Unit,
     alMostrarError: (String) -> Unit
@@ -116,22 +124,42 @@ fun EditorImagenPantalla(
     var bitmapOriginal by remember(uriImagen) { mutableStateOf<Bitmap?>(null) }
     var cargando by remember(uriImagen) { mutableStateOf(true) }
     var guardando by remember { mutableStateOf(false) }
+    var mostrarDialogoSalir by remember { mutableStateOf(false) }
+    var perfilCompresion by remember(perfilInicial) { mutableStateOf(perfilInicial) }
 
-    val historial = remember(uriImagen) { HistorialEditor() }
-    var estadoEdicion by remember(uriImagen) { mutableStateOf(historial.actual) }
-    var revisionHistorial by remember(uriImagen) { mutableIntStateOf(0) }
+    val historial = remember(uriImagen, estadoInicial) { HistorialEditor(estadoInicial = estadoInicial) }
+    var estadoEdicion by remember(uriImagen, estadoInicial) { mutableStateOf(historial.actual) }
+    var revisionHistorial by remember(uriImagen, estadoInicial) { mutableIntStateOf(0) }
 
-    var herramientaActiva by remember { mutableStateOf(HerramientaEditor.RECORTAR) }
-    var textoSeleccionadoId by remember(uriImagen) { mutableStateOf<Int?>(null) }
-    var siguienteIdTexto by remember(uriImagen) { mutableIntStateOf(1) }
+    var herramientaActiva by remember(uriImagen, estadoInicial) {
+        mutableStateOf(
+            if (estadoInicial.textos.isNotEmpty() || estadoInicial.figuras.isNotEmpty()) {
+                HerramientaEditor.TEXTO
+            } else {
+                HerramientaEditor.RECORTAR
+            }
+        )
+    }
+    var textoSeleccionadoId by remember(uriImagen, estadoInicial) {
+        mutableStateOf(estadoInicial.textos.firstOrNull()?.id)
+    }
+    var siguienteIdTexto by remember(uriImagen, estadoInicial) {
+        mutableIntStateOf((estadoInicial.textos.maxOfOrNull { it.id } ?: 0) + 1)
+    }
     var bitmapSuperpuesto by remember(uriImagen) { mutableStateOf<Bitmap?>(null) }
 
     var colorPincelArgb by remember { mutableIntStateOf(AndroidColor.WHITE) }
     var grosorPincelNorm by remember { mutableFloatStateOf(0.014f) }
     var grosorPixelNorm by remember { mutableFloatStateOf(0.06f) }
 
+    var tipoFiguraActiva by remember { mutableStateOf(TipoFigura.RECTANGULO) }
+    var colorFiguraArgb by remember { mutableIntStateOf(AndroidColor.WHITE) }
+    var figuraRelleno by remember { mutableStateOf(false) }
+    var grosorFiguraNorm by remember { mutableFloatStateOf(0.012f) }
+
     var trazoLibreActivo by remember { mutableStateOf<TrazoLibre?>(null) }
     var trazoPixeladoActivo by remember { mutableStateOf<TrazoPixelado?>(null) }
+    var figuraActiva by remember { mutableStateOf<FiguraImagen?>(null) }
 
     val registrarEstado: (EstadoEdicionImagen) -> Unit = { nuevo ->
         historial.registrar(nuevo)
@@ -210,7 +238,17 @@ fun EditorImagenPantalla(
         }
     }
 
-    BackHandler(enabled = !guardando) { alCancelar() }
+    val intentarSalir: () -> Unit = {
+        if (!guardando) {
+            if (alGuardarBorrador != null && historial.puedeDeshacer) {
+                mostrarDialogoSalir = true
+            } else {
+                alCancelar()
+            }
+        }
+    }
+
+    BackHandler(enabled = !guardando) { intentarSalir() }
 
     val bitmapTransformado = remember(
         bitmapOriginal,
@@ -246,12 +284,17 @@ fun EditorImagenPantalla(
     val colorPincelRef = rememberUpdatedState(colorPincelArgb)
     val grosorPincelRef = rememberUpdatedState(grosorPincelNorm)
     val grosorPixelRef = rememberUpdatedState(grosorPixelNorm)
+    val tipoFiguraRef = rememberUpdatedState(tipoFiguraActiva)
+    val colorFiguraRef = rememberUpdatedState(colorFiguraArgb)
+    val figuraRellenoRef = rememberUpdatedState(figuraRelleno)
+    val grosorFiguraRef = rememberUpdatedState(grosorFiguraNorm)
 
     val pistaModo = when (herramientaActiva) {
         HerramientaEditor.RECORTAR -> R.string.editor_pista_recortar
         HerramientaEditor.ROTAR -> R.string.editor_pista_rotar
         HerramientaEditor.TEXTO -> R.string.editor_pista_texto
         HerramientaEditor.IMAGEN -> R.string.editor_pista_imagen
+        HerramientaEditor.FIGURAS -> R.string.editor_pista_figuras
         HerramientaEditor.DIBUJO -> R.string.editor_pista_dibujo
         HerramientaEditor.PIXELADO -> R.string.editor_pista_pixelado
         HerramientaEditor.EFECTOS -> R.string.editor_pista_efectos
@@ -278,7 +321,7 @@ fun EditorImagenPantalla(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 IconButton(
-                    onClick = alCancelar,
+                    onClick = intentarSalir,
                     enabled = !guardando,
                     modifier = Modifier.testTag("editor_boton_cancelar")
                 ) {
@@ -322,13 +365,15 @@ fun EditorImagenPantalla(
                         guardando = true
                         val snapshot = estadoEdicion
                         val overlayBmp = bitmapSuperpuesto
+                        val perfilSnap = perfilCompresion
                         alcance.launch {
                             val uriEditada = withContext(Dispatchers.IO) {
                                 MotorEditorImagen.exportarImagenEditada(
                                     contexto = contexto,
                                     uriOrigen = uriImagen,
                                     estado = snapshot,
-                                    bitmapSuperpuesto = overlayBmp
+                                    bitmapSuperpuesto = overlayBmp,
+                                    perfil = perfilSnap
                                 )
                             }
                             guardando = false
@@ -454,6 +499,18 @@ fun EditorImagenPantalla(
                                                 borradorEstado = actual
                                             }
                                             HerramientaEditor.IMAGEN -> borradorEstado = actual
+                                            HerramientaEditor.FIGURAS -> {
+                                                figuraActiva = FiguraImagen(
+                                                    tipo = tipoFiguraRef.value,
+                                                    x1 = pNorm.x,
+                                                    y1 = pNorm.y,
+                                                    x2 = pNorm.x,
+                                                    y2 = pNorm.y,
+                                                    colorArgb = colorFiguraRef.value,
+                                                    relleno = figuraRellenoRef.value,
+                                                    grosorNorm = grosorFiguraRef.value
+                                                )
+                                            }
                                             HerramientaEditor.DIBUJO -> {
                                                 trazoLibreActivo = TrazoLibre(
                                                     puntos = listOf(pNorm),
@@ -520,6 +577,9 @@ fun EditorImagenPantalla(
                                                     )
                                                 }
                                             }
+                                            HerramientaEditor.FIGURAS -> {
+                                                figuraActiva = figuraActiva?.copy(x2 = pNorm.x, y2 = pNorm.y)
+                                            }
                                             HerramientaEditor.DIBUJO -> {
                                                 trazoLibreActivo = trazoLibreActivo?.let {
                                                     it.copy(puntos = it.puntos + pNorm)
@@ -549,6 +609,17 @@ fun EditorImagenPantalla(
                                                 borradorEstado = null
                                                 puntoActivo = PuntoArrastre.NINGUNO
                                             }
+                                            HerramientaEditor.FIGURAS -> {
+                                                figuraActiva?.let { fig ->
+                                                    val dx = kotlin.math.abs(fig.x2 - fig.x1)
+                                                    val dy = kotlin.math.abs(fig.y2 - fig.y1)
+                                                    if (dx > 0.015f || dy > 0.015f) {
+                                                        val actual = estadoActualRef.value
+                                                        registrarEstado(actual.copy(figuras = actual.figuras + fig))
+                                                    }
+                                                }
+                                                figuraActiva = null
+                                            }
                                             HerramientaEditor.DIBUJO -> {
                                                 trazoLibreActivo?.let { trazo ->
                                                     if (trazo.puntos.isNotEmpty()) {
@@ -573,6 +644,7 @@ fun EditorImagenPantalla(
                                     onDragCancel = {
                                         trazoLibreActivo = null
                                         trazoPixeladoActivo = null
+                                        figuraActiva = null
                                         borradorEstado = null
                                         puntoActivo = PuntoArrastre.NINGUNO
                                     }
@@ -599,7 +671,8 @@ fun EditorImagenPantalla(
                                     bitmapPixelado = bitmapPixelado,
                                     bitmapSuperpuesto = bitmapSuperpuesto,
                                     trazoLibreActivo = trazoLibreActivo,
-                                    trazoPixeladoActivo = trazoPixeladoActivo
+                                    trazoPixeladoActivo = trazoPixeladoActivo,
+                                    figuraActiva = figuraActiva
                                 )
                                 nc.restore()
                             }
@@ -677,7 +750,12 @@ fun EditorImagenPantalla(
                         }
                     }
 
-                    // Etiqueta discreta con la acción activa del dedo
+                    // Etiqueta discreta con la acción activa + peso estimado
+                    val pesoEst = bitmapTransformado.let { bmp ->
+                        val wRec = (bmp.width * estadoEdicion.recorte.ancho).toInt().coerceAtLeast(1)
+                        val hRec = (bmp.height * estadoEdicion.recorte.alto).toInt().coerceAtLeast(1)
+                        AlmacenPreferencias.estimarPesoImagenBytes(wRec, hRec, perfilCompresion)
+                    }
                     Surface(
                         color = Color.Black.copy(alpha = 0.65f),
                         shape = RoundedCornerShape(10.dp),
@@ -686,7 +764,7 @@ fun EditorImagenPantalla(
                             .padding(top = 4.dp)
                     ) {
                         Text(
-                            text = stringResource(pistaModo),
+                            text = "${stringResource(pistaModo)} · ~${AlmacenPreferencias.formatearPesoBytes(pesoEst)}",
                             style = MaterialTheme.typography.labelMedium,
                             color = Color.White,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -827,6 +905,22 @@ fun EditorImagenPantalla(
                                 registrarEstado(estadoEdicion.copy(imagenSuperpuesta = null))
                             }
                         )
+                        HerramientaEditor.FIGURAS -> PanelFiguras(
+                            tipoActual = tipoFiguraActiva,
+                            colorArgb = colorFiguraArgb,
+                            relleno = figuraRelleno,
+                            grosorNorm = grosorFiguraNorm,
+                            hayFiguras = estadoEdicion.figuras.isNotEmpty(),
+                            alElegirTipo = { tipoFiguraActiva = it },
+                            alCambiarColor = { colorFiguraArgb = it },
+                            alAlternarRelleno = { figuraRelleno = it },
+                            alCambiarGrosor = { grosorFiguraNorm = it },
+                            alQuitarUltima = {
+                                if (estadoEdicion.figuras.isNotEmpty()) {
+                                    registrarEstado(estadoEdicion.copy(figuras = estadoEdicion.figuras.dropLast(1)))
+                                }
+                            }
+                        )
                         HerramientaEditor.DIBUJO -> PanelDibujo(
                             colorArgb = colorPincelArgb,
                             grosorNorm = grosorPincelNorm,
@@ -849,10 +943,19 @@ fun EditorImagenPantalla(
                                 }
                             }
                         )
-                        HerramientaEditor.EFECTOS -> PanelEfectos(
-                            efectoActual = estadoEdicion.efecto,
-                            alElegir = { nuevo -> registrarEstado(estadoEdicion.copy(efecto = nuevo)) }
-                        )
+                        HerramientaEditor.EFECTOS -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PanelEfectos(
+                                efectoActual = estadoEdicion.efecto,
+                                alElegir = { nuevo -> registrarEstado(estadoEdicion.copy(efecto = nuevo)) }
+                            )
+                            SelectorPerfilCompresion(
+                                seleccionado = perfilCompresion,
+                                alElegir = { nuevo ->
+                                    perfilCompresion = nuevo
+                                    alCambiarPerfil(nuevo)
+                                }
+                            )
+                        }
                     }
 
                     Row(
@@ -866,11 +969,125 @@ fun EditorImagenPantalla(
                         BotonHerramienta(Icons.Outlined.RotateRight, stringResource(R.string.editor_tab_rotar), herramientaActiva == HerramientaEditor.ROTAR, "editor_tab_rotar") { herramientaActiva = HerramientaEditor.ROTAR }
                         BotonHerramienta(Icons.Outlined.TextFields, stringResource(R.string.editor_tab_texto), herramientaActiva == HerramientaEditor.TEXTO, "editor_tab_texto") { herramientaActiva = HerramientaEditor.TEXTO }
                         BotonHerramienta(Icons.Outlined.AddPhotoAlternate, stringResource(R.string.editor_tab_imagen), herramientaActiva == HerramientaEditor.IMAGEN, "editor_tab_imagen") { herramientaActiva = HerramientaEditor.IMAGEN }
+                        BotonHerramienta(Icons.Outlined.Category, stringResource(R.string.editor_tab_figuras), herramientaActiva == HerramientaEditor.FIGURAS, "editor_tab_figuras") { herramientaActiva = HerramientaEditor.FIGURAS }
                         BotonHerramienta(Icons.Outlined.Brush, stringResource(R.string.editor_tab_dibujo), herramientaActiva == HerramientaEditor.DIBUJO, "editor_tab_dibujo") { herramientaActiva = HerramientaEditor.DIBUJO }
                         BotonHerramienta(Icons.Outlined.BlurOn, stringResource(R.string.editor_tab_pixelado), herramientaActiva == HerramientaEditor.PIXELADO, "editor_tab_pixelado") { herramientaActiva = HerramientaEditor.PIXELADO }
                         BotonHerramienta(Icons.Outlined.AutoAwesome, stringResource(R.string.editor_tab_efectos), herramientaActiva == HerramientaEditor.EFECTOS, "editor_tab_efectos") { herramientaActiva = HerramientaEditor.EFECTOS }
                     }
                 }
+            }
+        }
+    }
+
+    if (mostrarDialogoSalir) {
+        AlertDialog(
+            onDismissRequest = { mostrarDialogoSalir = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(stringResource(R.string.editor_salir_titulo)) },
+            text = { Text(stringResource(R.string.editor_salir_mensaje)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        mostrarDialogoSalir = false
+                        alGuardarBorrador?.invoke(estadoEdicion)
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("editor_guardar_borrador")
+                ) { Text(stringResource(R.string.editor_guardar_borrador)) }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { mostrarDialogoSalir = false }) {
+                        Text(stringResource(R.string.editor_salir_seguir))
+                    }
+                    TextButton(
+                        onClick = {
+                            mostrarDialogoSalir = false
+                            alCancelar()
+                        },
+                        modifier = Modifier.testTag("editor_descartar_cambios")
+                    ) { Text(stringResource(R.string.editor_salir_descartar)) }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PanelFiguras(
+    tipoActual: TipoFigura,
+    colorArgb: Int,
+    relleno: Boolean,
+    grosorNorm: Float,
+    hayFiguras: Boolean,
+    alElegirTipo: (TipoFigura) -> Unit,
+    alCambiarColor: (Int) -> Unit,
+    alAlternarRelleno: (Boolean) -> Unit,
+    alCambiarGrosor: (Float) -> Unit,
+    alQuitarUltima: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TipoFigura.entries.forEach { tipo ->
+                FilterChip(
+                    selected = tipo == tipoActual,
+                    onClick = { alElegirTipo(tipo) },
+                    label = { Text(stringResource(tipo.etiquetaRes)) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.testTag("editor_figura_${tipo.name.lowercase()}")
+                )
+            }
+            if (tipoActual == TipoFigura.RECTANGULO || tipoActual == TipoFigura.CIRCULO) {
+                FilterChip(
+                    selected = relleno,
+                    onClick = { alAlternarRelleno(!relleno) },
+                    label = {
+                        Text(stringResource(if (relleno) R.string.editor_figura_relleno else R.string.editor_figura_borde))
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.testTag("editor_figura_relleno")
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            SelectorPaletaColores(colorSeleccionadoArgb = colorArgb, alElegirColor = alCambiarColor)
+            if (hayFiguras) {
+                TextButton(
+                    onClick = alQuitarUltima,
+                    modifier = Modifier.testTag("editor_figura_quitar")
+                ) { Text(stringResource(R.string.editor_figura_quitar)) }
+            }
+        }
+        if (!relleno || (tipoActual != TipoFigura.RECTANGULO && tipoActual != TipoFigura.CIRCULO)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.editor_figura_grosor),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Slider(
+                    value = grosorNorm,
+                    onValueChange = alCambiarGrosor,
+                    valueRange = 0.004f..0.035f,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }

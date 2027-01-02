@@ -79,7 +79,9 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.OverlaySettings
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
@@ -87,7 +89,10 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import com.example.R
+import com.example.datos.AlmacenPreferencias
+import com.example.datos.PerfilCompresion
 import com.example.datos.UtilidadMultimedia
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -98,9 +103,9 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sin
 
-const val ANCHO_AUDIO_VIDEO = 1280
-const val ALTO_AUDIO_VIDEO = 720
-const val FPS_AUDIO_VIDEO = 24
+const val ANCHO_AUDIO_VIDEO = 854
+const val ALTO_AUDIO_VIDEO = 480
+const val FPS_AUDIO_VIDEO = 30
 
 object MotorAudioVideo {
 
@@ -309,6 +314,8 @@ object MotorAudioVideo {
 @Composable
 fun AudioAVideoPantalla(
     uriAudio: Uri,
+    perfilInicial: PerfilCompresion = PerfilCompresion.EQUILIBRADO,
+    alCambiarPerfil: (PerfilCompresion) -> Unit = {},
     alConfirmar: (Uri) -> Unit,
     alCancelar: () -> Unit,
     alMostrarError: (String) -> Unit
@@ -321,6 +328,8 @@ fun AudioAVideoPantalla(
     var cargandoMeta by remember(uriAudio) { mutableStateOf(true) }
     var nombreArchivo by remember(uriAudio) { mutableStateOf(nombreGenerico) }
     var duracionMs by remember(uriAudio) { mutableLongStateOf(0L) }
+    var pesoOriginalBytes by remember(uriAudio) { mutableLongStateOf(0L) }
+    var perfilCompresion by remember(perfilInicial) { mutableStateOf(perfilInicial) }
     var posicionActualMs by remember(uriAudio) { mutableLongStateOf(0L) }
     var reproduciendo by remember { mutableStateOf(true) }
     var errorCarga by remember(uriAudio) { mutableStateOf(false) }
@@ -348,14 +357,16 @@ fun AudioAVideoPantalla(
     LaunchedEffect(uriAudio) {
         cargandoMeta = true
         errorCarga = false
-        val (nombre, dur) = withContext(Dispatchers.IO) {
+        val (nombre, dur, peso) = withContext(Dispatchers.IO) {
             val n = UtilidadMultimedia.obtenerNombreArchivo(contexto, uriAudio)
                 ?.takeIf { it.isNotBlank() } ?: nombreGenerico
             val d = obtenerDuracionAudioMs(contexto, uriAudio)
-            n to d
+            val p = UtilidadMultimedia.obtenerTamanoArchivoBytes(contexto, uriAudio)
+            Triple(n, d, p)
         }
         nombreArchivo = nombre
         if (dur > 0L) duracionMs = dur
+        pesoOriginalBytes = peso
         cargandoMeta = false
     }
 
@@ -490,7 +501,23 @@ fun AudioAVideoPantalla(
 
                 val composicion = Composition.Builder(listOf(secuenciaVisual, secuenciaAudio)).build()
 
+                val encoderFactory = DefaultEncoderFactory.Builder(contexto)
+                    .setRequestedVideoEncoderSettings(
+                        VideoEncoderSettings.Builder()
+                            .setBitrate(perfilCompresion.bitrateAudioVideoBps)
+                            .setiFrameIntervalSeconds(2f)
+                            .build()
+                    )
+                    .setRequestedAudioEncoderSettings(
+                        AudioEncoderSettings.Builder()
+                            .setBitrate(perfilCompresion.bitrateAudioBps)
+                            .build()
+                    )
+                    .setEnableFallback(true)
+                    .build()
+
                 val transformer = Transformer.Builder(contexto)
+                    .setEncoderFactory(encoderFactory)
                     .addListener(object : Transformer.Listener {
                         override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                             transformerActivo = null
@@ -671,7 +698,7 @@ fun AudioAVideoPantalla(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = stringResource(R.string.audio_video_formato),
+                                    text = stringResource(R.string.audio_video_formato_480),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -689,6 +716,38 @@ fun AudioAVideoPantalla(
                                 )
                             }
                         }
+
+                        if (duracionMs > 0L) {
+                            val estimadoBytes = AlmacenPreferencias.estimarPesoVideoBytes(
+                                duracionMs = duracionMs,
+                                bitrateVideoBps = perfilCompresion.bitrateAudioVideoBps,
+                                bitrateAudioBps = perfilCompresion.bitrateAudioBps
+                            )
+                            Text(
+                                text = if (pesoOriginalBytes > 0L) {
+                                    stringResource(
+                                        R.string.compresion_peso_original_estimado,
+                                        AlmacenPreferencias.formatearPesoBytes(pesoOriginalBytes),
+                                        AlmacenPreferencias.formatearPesoBytes(estimadoBytes)
+                                    )
+                                } else {
+                                    stringResource(
+                                        R.string.compresion_peso_estimado,
+                                        AlmacenPreferencias.formatearPesoBytes(estimadoBytes)
+                                    )
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        SelectorPerfilCompresion(
+                            seleccionado = perfilCompresion,
+                            alElegir = { nuevo ->
+                                perfilCompresion = nuevo
+                                alCambiarPerfil(nuevo)
+                            }
+                        )
 
                         if (duracionMs > 0L) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

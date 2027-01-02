@@ -363,4 +363,114 @@ class ExampleRobolectricTest {
         assertEquals(3, ondas.size)
         assertTrue(ondas.all { (radio, alfa) -> radio in 0f..1f && alfa in 0f..1f })
     }
+
+    @Test
+    fun estimaPesoVideo480pOptimizadoYFormateaBytes() {
+        val tresMinMs = 180_000L
+        val ligero = com.example.datos.AlmacenPreferencias.estimarPesoVideoBytes(
+            duracionMs = tresMinMs,
+            bitrateVideoBps = com.example.datos.PerfilCompresion.LIGERO.bitrateAudioVideoBps,
+            bitrateAudioBps = com.example.datos.PerfilCompresion.LIGERO.bitrateAudioBps
+        )
+        val equilibrado = com.example.datos.AlmacenPreferencias.estimarPesoVideoBytes(
+            duracionMs = tresMinMs,
+            bitrateVideoBps = com.example.datos.PerfilCompresion.EQUILIBRADO.bitrateAudioVideoBps,
+            bitrateAudioBps = com.example.datos.PerfilCompresion.EQUILIBRADO.bitrateAudioBps
+        )
+        // Debe quedar muy por debajo de los ~49 MB anteriores
+        assertTrue(ligero < equilibrado)
+        assertTrue(equilibrado < 14L * 1024L * 1024L)
+        assertEquals("0 KB", com.example.datos.AlmacenPreferencias.formatearPesoBytes(0L))
+        assertEquals("1.0 MB", com.example.datos.AlmacenPreferencias.formatearPesoBytes(1024L * 1024L))
+
+        val imgLigera = com.example.datos.AlmacenPreferencias.estimarPesoImagenBytes(
+            2000, 1500, com.example.datos.PerfilCompresion.LIGERO
+        )
+        val imgAlta = com.example.datos.AlmacenPreferencias.estimarPesoImagenBytes(
+            2000, 1500, com.example.datos.PerfilCompresion.ALTA
+        )
+        assertTrue(imgLigera < imgAlta)
+    }
+
+    @Test
+    fun serializacionBorradorConservaFigurasYTextos() {
+        val original = com.example.vista.EstadoEdicionImagen(
+            rotacionGrados = 90,
+            voltearHorizontal = true,
+            efecto = com.example.vista.EfectoImagen.BLANCO_Y_NEGRO,
+            proporcion = com.example.vista.ProporcionRecorte.CUADRADA,
+            recorte = com.example.vista.RectNormalizado(0.1f, 0.2f, 0.9f, 0.8f),
+            textos = listOf(
+                com.example.vista.TextoImagen(id = 1, texto = "Hola", centroX = 0.3f, centroY = 0.7f, escala = 1.4f)
+            ),
+            figuras = listOf(
+                com.example.vista.FiguraImagen(
+                    tipo = com.example.vista.TipoFigura.FLECHA,
+                    x1 = 0.1f,
+                    y1 = 0.1f,
+                    x2 = 0.8f,
+                    y2 = 0.6f,
+                    colorArgb = android.graphics.Color.RED,
+                    relleno = false,
+                    grosorNorm = 0.015f
+                )
+            )
+        )
+        val json = com.example.datos.BibliotecaLocal.serializarEstadoImagen(original)
+        val restaurado = com.example.datos.BibliotecaLocal.deserializarEstadoImagen(json)
+        assertEquals(90, restaurado.rotacionGrados)
+        assertTrue(restaurado.voltearHorizontal)
+        assertEquals(com.example.vista.EfectoImagen.BLANCO_Y_NEGRO, restaurado.efecto)
+        assertEquals(com.example.vista.ProporcionRecorte.CUADRADA, restaurado.proporcion)
+        assertEquals(1, restaurado.textos.size)
+        assertEquals("Hola", restaurado.textos[0].texto)
+        assertEquals(1, restaurado.figuras.size)
+        assertEquals(com.example.vista.TipoFigura.FLECHA, restaurado.figuras[0].tipo)
+        assertEquals(android.graphics.Color.RED, restaurado.figuras[0].colorArgb)
+    }
+
+    @Test
+    fun calculaCeldasCollageDentroDeLimites() {
+        for (cantidad in 2..4) {
+            for (diseno in com.example.vista.DisenoCollage.entries) {
+                val celdas = com.example.vista.calcularCeldasCollage(
+                    cantidad = cantidad,
+                    diseno = diseno,
+                    ancho = 1000f,
+                    alto = 1000f,
+                    separacionPx = 20f
+                )
+                assertEquals(cantidad, celdas.size)
+                assertTrue(celdas.all { it.left >= 0f && it.top >= 0f && it.right <= 1000f && it.bottom <= 1000f })
+                assertTrue(celdas.all { it.width() > 0f && it.height() > 0f })
+            }
+        }
+    }
+
+    @Test
+    fun plantillasLienzoGeneranCapasEsperadas() {
+        val meme = com.example.vista.construirEstadoInicialPlantilla(
+            com.example.vista.PlantillaImagen.MEME_CLASICO,
+            fondoClaro = false
+        )
+        assertEquals(2, meme.textos.size)
+        assertTrue(meme.figuras.isEmpty())
+
+        val paneles = com.example.vista.construirEstadoInicialPlantilla(
+            com.example.vista.PlantillaImagen.DOS_PANELES,
+            fondoClaro = true
+        )
+        assertEquals(2, paneles.textos.size)
+        assertEquals(1, paneles.figuras.size)
+        assertEquals(com.example.vista.TipoFigura.LINEA, paneles.figuras[0].tipo)
+
+        val etiqueta = com.example.vista.construirEstadoInicialPlantilla(
+            com.example.vista.PlantillaImagen.ETIQUETA_OSCURA,
+            fondoClaro = false
+        )
+        assertEquals(1, etiqueta.textos.size)
+        assertEquals(1, etiqueta.figuras.size)
+        assertEquals(com.example.vista.TipoFigura.RECTANGULO, etiqueta.figuras[0].tipo)
+        assertTrue(etiqueta.figuras[0].relleno)
+    }
 }

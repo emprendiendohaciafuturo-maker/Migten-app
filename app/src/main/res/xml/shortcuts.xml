@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="atajo_crear_imagen"
+        android:enabled="true"
+        android:icon="@drawable/logo_migten"
+        android:shortcutShortLabel="@string/atajo_crear_imagen"
+        android:shortcutLongLabel="@string/atajo_crear_imagen_largo">
+        <intent
+            android:action="com.aistudio.migten.ACCION_CREAR_IMAGEN"
+            android:targetPackage="com.aistudio.migten.kqvbmz"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="atajo_galeria"
+        android:enabled="true"
+        android:icon="@drawable/logo_migten"
+        android:shortcutShortLabel="@string/atajo_galeria"
+        android:shortcutLongLabel="@string/atajo_galeria_largo">
+        <intent
+            android:action="com.aistudio.migten.ACCION_GALERIA"
+            android:targetPackage="com.aistudio.migten.kqvbmz"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="atajo_ajustes"
+        android:enabled="true"
+        android:icon="@drawable/logo_migten"
+        android:shortcutShortLabel="@string/atajo_ajustes"
+        android:shortcutLongLabel="@string/atajo_ajustes_largo">
+        <intent
+            android:action="com.aistudio.migten.ACCION_AJUSTES"
+            android:targetPackage="com.aistudio.migten.kqvbmz"
+            android:targetClass="com.example.MainActivity" />
+    </shortcut>
+</shortcuts>

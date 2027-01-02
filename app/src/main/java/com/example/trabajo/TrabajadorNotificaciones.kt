@@ -57,19 +57,5 @@ class TrabajadorNotificaciones(
                 peticion
             )
         }
-
-        fun programarRevisionAlSalir(contexto: Context) {
-            val peticion = OneTimeWorkRequestBuilder<TrabajadorNotificaciones>()
-                .setInitialDelay(ConstantesMigten.RETRASO_VERIFICACION_SALIDA_MIN, TimeUnit.MINUTES)
-                .setConstraints(restriccionesRed)
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-                .build()
-
-            WorkManager.getInstance(contexto).enqueueUniqueWork(
-                ConstantesMigten.NOMBRE_TRABAJO_INMEDIATO,
-                ExistingWorkPolicy.REPLACE,
-                peticion
-            )
-        }
     }
 }

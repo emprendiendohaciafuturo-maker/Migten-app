@@ -21,10 +21,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Collections
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -66,6 +69,10 @@ fun SelectorArchivoModal(
     solicitud: SolicitudArchivo,
     alSeleccionar: (Array<Uri>) -> Unit,
     alElegirAudioComoVideo: ((Uri) -> Unit)? = null,
+    alCrearImagen: (() -> Unit)? = null,
+    alCrearCollage: (() -> Unit)? = null,
+    alAbrirGaleria: (() -> Unit)? = null,
+    alAbrirAjustes: (() -> Unit)? = null,
     alCancelar: () -> Unit,
     alMostrarMensaje: (String) -> Unit
 ) {
@@ -248,6 +255,82 @@ fun SelectorArchivoModal(
                     etiquetaPrueba = "opcion_audio_como_video",
                     alPulsar = { lanzadorAudioComoVideo.launch("audio/*") }
                 )
+            }
+
+            if (aceptaImagenes && alCrearImagen != null) {
+                OpcionSelectorModal(
+                    icono = Icons.Outlined.Brush,
+                    titulo = stringResource(R.string.opcion_crear_imagen),
+                    descripcion = stringResource(R.string.opcion_crear_imagen_desc),
+                    etiquetaPrueba = "opcion_crear_imagen",
+                    alPulsar = alCrearImagen
+                )
+            }
+
+            if (aceptaImagenes && alCrearCollage != null) {
+                OpcionSelectorModal(
+                    icono = Icons.Outlined.Collections,
+                    titulo = stringResource(R.string.opcion_crear_collage),
+                    descripcion = stringResource(R.string.opcion_crear_collage_desc),
+                    etiquetaPrueba = "opcion_crear_collage",
+                    alPulsar = alCrearCollage
+                )
+            }
+
+            if (alAbrirGaleria != null || alAbrirAjustes != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (alAbrirGaleria != null) {
+                        OutlinedButton(
+                            onClick = alAbrirGaleria,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("opcion_acceso_galeria")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Collections,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.opcion_acceso_galeria),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (alAbrirAjustes != null) {
+                        OutlinedButton(
+                            onClick = alAbrirAjustes,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("opcion_acceso_ajustes")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.opcion_acceso_ajustes),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
         }
     }
