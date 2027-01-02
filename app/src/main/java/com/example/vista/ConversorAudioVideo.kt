@@ -103,7 +103,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.sin
 
-const val ANCHO_AUDIO_VIDEO = 854
+const val ANCHO_AUDIO_VIDEO = 848
 const val ALTO_AUDIO_VIDEO = 480
 const val FPS_AUDIO_VIDEO = 30
 
@@ -327,6 +327,8 @@ fun AudioAVideoPantalla(
 
     var cargandoMeta by remember(uriAudio) { mutableStateOf(true) }
     var nombreArchivo by remember(uriAudio) { mutableStateOf(nombreGenerico) }
+    var uriAudioLocal by remember(uriAudio) { mutableStateOf<Uri?>(null) }
+    var archivoAudioTemp by remember(uriAudio) { mutableStateOf<File?>(null) }
     var duracionMs by remember(uriAudio) { mutableLongStateOf(0L) }
     var pesoOriginalBytes by remember(uriAudio) { mutableLongStateOf(0L) }
     var perfilCompresion by remember(perfilInicial) { mutableStateOf(perfilInicial) }
@@ -339,6 +341,7 @@ fun AudioAVideoPantalla(
     var errorExportacion by remember { mutableStateOf(false) }
     var tiempoAnimSeg by remember { mutableFloatStateOf(0f) }
 
+    var liberado by remember { mutableStateOf(false) }
     var transformerActivo by remember { mutableStateOf<Transformer?>(null) }
     var archivoSalidaActivo by remember { mutableStateOf<File?>(null) }
     var archivoFondoActivo by remember { mutableStateOf<File?>(null) }
@@ -348,42 +351,64 @@ fun AudioAVideoPantalla(
     }
 
     val exoPlayer = remember(contexto) {
-        ExoPlayer.Builder(contexto).build().apply {
-            repeatMode = Player.REPEAT_MODE_ALL
-            playWhenReady = true
-        }
+        runCatching {
+            ExoPlayer.Builder(contexto).build().apply {
+                repeatMode = Player.REPEAT_MODE_ALL
+                playWhenReady = true
+            }
+        }.getOrNull()
     }
 
     LaunchedEffect(uriAudio) {
         cargandoMeta = true
         errorCarga = false
-        val (nombre, dur, peso) = withContext(Dispatchers.IO) {
-            val n = UtilidadMultimedia.obtenerNombreArchivo(contexto, uriAudio)
-                ?.takeIf { it.isNotBlank() } ?: nombreGenerico
-            val d = obtenerDuracionAudioMs(contexto, uriAudio)
-            val p = UtilidadMultimedia.obtenerTamanoArchivoBytes(contexto, uriAudio)
-            Triple(n, d, p)
+        val resultado = withContext(Dispatchers.IO) {
+            val n = runCatching { UtilidadMultimedia.obtenerNombreArchivo(contexto, uriAudio) }
+                .getOrNull()?.takeIf { it.isNotBlank() } ?: nombreGenerico
+            val p = runCatching { UtilidadMultimedia.obtenerTamanoArchivoBytes(contexto, uriAudio) }
+                .getOrDefault(0L)
+            val copiaLocal = copiarAudioATemporal(contexto, uriAudio)
+            val uriFuente = if (copiaLocal != null) Uri.fromFile(copiaLocal) else uriAudio
+            val d = obtenerDuracionAudioMs(contexto, uriFuente).let { dur ->
+                if (dur > 0L) dur else obtenerDuracionAudioMs(contexto, uriAudio)
+            }
+            Triple(Triple(n, d, p), copiaLocal, uriFuente)
         }
-        nombreArchivo = nombre
-        if (dur > 0L) duracionMs = dur
-        pesoOriginalBytes = peso
+        nombreArchivo = resultado.first.first
+        if (resultado.first.second > 0L) duracionMs = resultado.first.second
+        pesoOriginalBytes = resultado.first.third
+        archivoAudioTemp = resultado.second
+        uriAudioLocal = resultado.third
         cargandoMeta = false
     }
 
-    LaunchedEffect(uriAudio) {
-        exoPlayer.setMediaItem(MediaItem.fromUri(uriAudio))
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
+    LaunchedEffect(uriAudioLocal, exoPlayer) {
+        val fuente = uriAudioLocal ?: return@LaunchedEffect
+        val player = exoPlayer ?: return@LaunchedEffect
+        if (liberado) return@LaunchedEffect
+        runCatching {
+            player.setMediaItem(MediaItem.fromUri(fuente))
+            player.prepare()
+            player.playWhenReady = true
+        }.onFailure {
+            errorCarga = true
+            alMostrarError(mensajeErrorCargar)
+        }
     }
 
-    LaunchedEffect(reproduciendo, exportando) {
-        exoPlayer.playWhenReady = reproduciendo && !exportando
+    LaunchedEffect(reproduciendo, exportando, exoPlayer) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        if (!liberado) {
+            runCatching { player.playWhenReady = reproduciendo && !exportando }
+        }
     }
 
     LaunchedEffect(exportando, reproduciendo, exoPlayer) {
         var ultimoNs = 0L
-        while (!exportando) {
-            posicionActualMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        while (!exportando && !liberado) {
+            exoPlayer?.let { player ->
+                runCatching { posicionActualMs = player.currentPosition.coerceAtLeast(0L) }
+            }
             withFrameNanos { ns ->
                 if (ultimoNs != 0L && reproduciendo) {
                     tiempoAnimSeg += ((ns - ultimoNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
@@ -397,7 +422,8 @@ fun AudioAVideoPantalla(
         val transformer = transformerActivo ?: return@LaunchedEffect
         val titular = ProgressHolder()
         while (exportando) {
-            val estado = transformer.getProgress(titular)
+            val estado = runCatching { transformer.getProgress(titular) }
+                .getOrDefault(Transformer.PROGRESS_STATE_NOT_STARTED)
             progresoExport = if (estado == Transformer.PROGRESS_STATE_AVAILABLE) {
                 titular.progress.coerceIn(0, 100)
             } else {
@@ -410,42 +436,50 @@ fun AudioAVideoPantalla(
     DisposableEffect(exoPlayer) {
         val oyente = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (liberado) return
                 if (playbackState == Player.STATE_READY && duracionMs <= 0L) {
-                    val d = exoPlayer.duration
+                    val d = exoPlayer?.duration ?: 0L
                     if (d > 0L) duracionMs = d
                 }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (!exportando) reproduciendo = isPlaying
+                if (!exportando && !liberado) reproduciendo = isPlaying
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                errorCarga = true
-                alMostrarError(mensajeErrorCargar)
+                if (!liberado) {
+                    errorCarga = true
+                    alMostrarError(mensajeErrorCargar)
+                }
             }
         }
-        exoPlayer.addListener(oyente)
+        exoPlayer?.addListener(oyente)
         onDispose {
-            exoPlayer.removeListener(oyente)
-            exoPlayer.release()
-            transformerActivo?.cancel()
+            liberado = true
+            runCatching { exoPlayer?.removeListener(oyente) }
+            runCatching { exoPlayer?.release() }
+            runCatching { transformerActivo?.cancel() }
             transformerActivo = null
-            archivoFondoActivo?.delete()
+            runCatching { archivoFondoActivo?.delete() }
             archivoFondoActivo = null
+            runCatching { archivoAudioTemp?.delete() }
+            archivoAudioTemp = null
         }
     }
 
     val cancelarExportacion: () -> Unit = {
-        transformerActivo?.cancel()
+        runCatching { transformerActivo?.cancel() }
         transformerActivo = null
-        archivoSalidaActivo?.delete()
+        runCatching { archivoSalidaActivo?.delete() }
         archivoSalidaActivo = null
-        archivoFondoActivo?.delete()
+        runCatching { archivoFondoActivo?.delete() }
         archivoFondoActivo = null
         exportando = false
         progresoExport = -1
-        exoPlayer.playWhenReady = reproduciendo
+        if (!liberado) {
+            runCatching { exoPlayer?.playWhenReady = reproduciendo }
+        }
     }
 
     val iniciarConversion: () -> Unit = {
@@ -453,35 +487,46 @@ fun AudioAVideoPantalla(
             errorExportacion = false
             exportando = true
             progresoExport = 0
-            exoPlayer.pause()
+            if (!liberado) {
+                runCatching { exoPlayer?.pause() }
+            }
 
-            val carpeta = File(contexto.cacheDir, "fotos_camara").apply { mkdirs() }
-            val archivoFondo = File.createTempFile("fondo_audio_", ".png", carpeta)
-            val archivoSalida = File.createTempFile("audio_video_", ".mp4", carpeta)
-            archivoFondoActivo = archivoFondo
-            archivoSalidaActivo = archivoSalida
+            val limpiarYFallar = { archivoF: File?, archivoS: File? ->
+                transformerActivo = null
+                runCatching { archivoF?.delete() }
+                runCatching { archivoS?.delete() }
+                archivoFondoActivo = null
+                archivoSalidaActivo = null
+                exportando = false
+                progresoExport = -1
+                errorExportacion = true
+                if (!liberado) {
+                    runCatching { exoPlayer?.playWhenReady = reproduciendo }
+                }
+                alMostrarError(mensajeErrorExportar)
+            }
 
-            val creadoFondo = runCatching {
+            var archivoFondo: File? = null
+            var archivoSalida: File? = null
+            try {
+                val carpeta = File(contexto.cacheDir, "fotos_camara").apply { mkdirs() }
+                archivoFondo = File.createTempFile("fondo_audio_", ".png", carpeta)
+                archivoSalida = File.createTempFile("audio_video_", ".mp4", carpeta)
+                archivoFondoActivo = archivoFondo
+                archivoSalidaActivo = archivoSalida
+
                 val bmp = Bitmap.createBitmap(ANCHO_AUDIO_VIDEO, ALTO_AUDIO_VIDEO, Bitmap.Config.ARGB_8888)
                 bmp.eraseColor(AndroidColor.BLACK)
                 FileOutputStream(archivoFondo).use { salida ->
                     bmp.compress(Bitmap.CompressFormat.PNG, 100, salida)
                 }
                 bmp.recycle()
-                true
-            }.getOrDefault(false)
 
-            if (!creadoFondo) {
-                archivoFondo.delete()
-                archivoSalida.delete()
-                archivoFondoActivo = null
-                archivoSalidaActivo = null
-                exportando = false
-                errorExportacion = true
-                alMostrarError(mensajeErrorExportar)
-            } else {
                 val durSeguraMs = duracionMs.coerceAtLeast(1000L)
-                val overlayAnimado = crearOverlayAnimadoAudioVideo(logoBitmap)
+                val logoExport = logoBitmap?.takeIf { !it.isRecycled }
+                    ?.let { runCatching { it.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() }
+                val overlayAnimado = crearOverlayAnimadoAudioVideo(logoExport)
+                val fuenteAudioFinal = uriAudioLocal ?: uriAudio
 
                 val itemVisual = MediaItem.Builder()
                     .setUri(Uri.fromFile(archivoFondo))
@@ -493,9 +538,8 @@ fun AudioAVideoPantalla(
                     .build()
                 val secuenciaVisual = EditedMediaItemSequence(visualEditado)
 
-                val audioEditado = EditedMediaItem.Builder(MediaItem.fromUri(uriAudio))
+                val audioEditado = EditedMediaItem.Builder(MediaItem.fromUri(fuenteAudioFinal))
                     .setRemoveVideo(true)
-                    .setDurationUs(durSeguraMs * 1000L)
                     .build()
                 val secuenciaAudio = EditedMediaItemSequence(audioEditado)
 
@@ -516,21 +560,30 @@ fun AudioAVideoPantalla(
                     .setEnableFallback(true)
                     .build()
 
+                val salidaFinalRef = archivoSalida
+                val fondoRef = archivoFondo
+
                 val transformer = Transformer.Builder(contexto)
                     .setEncoderFactory(encoderFactory)
                     .addListener(object : Transformer.Listener {
                         override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                             transformerActivo = null
-                            archivoFondo.delete()
+                            runCatching { fondoRef.delete() }
                             archivoFondoActivo = null
                             exportando = false
                             progresoExport = 100
-                            val uriFinal = FileProvider.getUriForFile(
-                                contexto,
-                                "${contexto.packageName}.proveedor_archivos",
-                                archivoSalida
-                            )
-                            alConfirmar(uriFinal)
+                            val uriFinal = runCatching {
+                                FileProvider.getUriForFile(
+                                    contexto,
+                                    "${contexto.packageName}.proveedor_archivos",
+                                    salidaFinalRef
+                                )
+                            }.getOrNull()
+                            if (uriFinal != null) {
+                                alConfirmar(uriFinal)
+                            } else {
+                                limpiarYFallar(null, salidaFinalRef)
+                            }
                         }
 
                         override fun onError(
@@ -538,22 +591,15 @@ fun AudioAVideoPantalla(
                             exportResult: ExportResult,
                             exportException: ExportException
                         ) {
-                            transformerActivo = null
-                            archivoFondo.delete()
-                            archivoFondoActivo = null
-                            archivoSalida.delete()
-                            archivoSalidaActivo = null
-                            exportando = false
-                            progresoExport = -1
-                            errorExportacion = true
-                            exoPlayer.playWhenReady = reproduciendo
-                            alMostrarError(mensajeErrorExportar)
+                            limpiarYFallar(fondoRef, salidaFinalRef)
                         }
                     })
                     .build()
 
                 transformerActivo = transformer
                 transformer.start(composicion, archivoSalida.absolutePath)
+            } catch (_: Throwable) {
+                limpiarYFallar(archivoFondo, archivoSalida)
             }
         }
     }
@@ -891,6 +937,31 @@ private fun crearOverlayAnimadoAudioVideo(logoBitmap: Bitmap?): OverlayEffect {
         override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings = ajustes
     }
     return OverlayEffect(listOf(overlay))
+}
+
+private fun copiarAudioATemporal(contexto: Context, uriOrigen: Uri): File? {
+    if (uriOrigen.scheme == "file") return null
+    return runCatching {
+        val carpeta = File(contexto.cacheDir, "fotos_camara").apply { mkdirs() }
+        val mime = contexto.contentResolver.getType(uriOrigen).orEmpty()
+        val extension = android.webkit.MimeTypeMap.getSingleton()
+            .getExtensionFromMimeType(mime)
+            ?.takeIf { it.isNotBlank() }
+            ?: "m4a"
+        val destino = File.createTempFile("audio_origen_", ".$extension", carpeta)
+        contexto.contentResolver.openInputStream(uriOrigen)?.use { entrada ->
+            FileOutputStream(destino).use { salida -> entrada.copyTo(salida) }
+        } ?: run {
+            destino.delete()
+            return null
+        }
+        if (destino.length() <= 0L) {
+            destino.delete()
+            null
+        } else {
+            destino
+        }
+    }.getOrNull()
 }
 
 private fun obtenerDuracionAudioMs(contexto: Context, uri: Uri): Long {

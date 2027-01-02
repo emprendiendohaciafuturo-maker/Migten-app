@@ -715,7 +715,10 @@ object MotorEditorImagen {
                 muestra *= 2
             }
 
-            val opcionesFinales = BitmapFactory.Options().apply { inSampleSize = muestra }
+            val opcionesFinales = BitmapFactory.Options().apply {
+                inSampleSize = muestra
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
             val decodificado = contexto.contentResolver.openInputStream(uri)?.use { flujo ->
                 BitmapFactory.decodeStream(flujo, null, opcionesFinales)
             } ?: return null

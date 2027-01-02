@@ -174,10 +174,10 @@
     <string name="ajustes_bloqueo_desc">Usa tu huella, rostro o PIN del sistema para entrar.</string>
     <string name="ajustes_bloqueo_no_disponible">No hay biometría ni bloqueo de pantalla configurado en este dispositivo.</string>
     <string name="ajustes_seccion_notificaciones">Notificaciones</string>
-    <string name="ajustes_notif_solo_fondo">Solo en segundo plano (cada 15 min)</string>
-    <string name="ajustes_notif_desc">Mientras navegas en Migten, el sitio web muestra tus avisos sin consultar el servidor desde la app.</string>
-    <string name="ajustes_bateria_estado_ok">Excluida del ahorro de batería</string>
-    <string name="ajustes_bateria_estado_restringida">Puede pausarse por ahorro de batería</string>
+    <string name="ajustes_notif_solo_fondo">Cada 15 min en segundo plano</string>
+    <string name="ajustes_notif_desc">Se revisan cada 15 min cuando la app está cerrada.</string>
+    <string name="ajustes_bateria_estado_ok">Ahorro de batería: sin restricciones</string>
+    <string name="ajustes_bateria_estado_restringida">Ahorro de batería: activo (puede retrasar avisos)</string>
     <string name="ajustes_bateria_abrir">Configurar batería</string>
     <string name="ajustes_seccion_almacenamiento">Almacenamiento</string>
     <string name="ajustes_cache_actual">Archivos temporales: %1$s</string>
@@ -246,6 +246,8 @@
     <string name="collage_fondo">Fondo</string>
     <string name="collage_editar">Editar</string>
     <string name="collage_usar">Usar collage</string>
+    <string name="collage_error_cargar">No se pudieron cargar al menos 2 imágenes válidas.</string>
+    <string name="selector_error_abrir">No se pudo abrir el selector de archivos en este dispositivo.</string>
     <string name="galeria_titulo">Galería local</string>
     <string name="galeria_tab_creadas">Creadas</string>
     <string name="galeria_tab_borradores">Borradores</string>

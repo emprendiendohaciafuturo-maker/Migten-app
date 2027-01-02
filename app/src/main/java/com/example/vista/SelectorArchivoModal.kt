@@ -83,6 +83,7 @@ fun SelectorArchivoModal(
 
     val textoPermisoDenegado = stringResource(R.string.permiso_camara_denegado)
     val textoErrorCamara = stringResource(R.string.error_preparar_camara)
+    val textoErrorSelector = stringResource(R.string.selector_error_abrir)
 
     val lanzadorFotoCamara = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -239,10 +240,16 @@ fun SelectorArchivoModal(
                 etiquetaPrueba = "opcion_elegir_imagen",
                 alPulsar = {
                     val peticion = PickVisualMediaRequest(tipoVisual)
-                    if (solicitud.permiteMultiples) {
-                        lanzadorMediaMultiple.launch(peticion)
-                    } else {
-                        lanzadorMediaUnico.launch(peticion)
+                    val lanzado = runCatching {
+                        if (solicitud.permiteMultiples) {
+                            lanzadorMediaMultiple.launch(peticion)
+                        } else {
+                            lanzadorMediaUnico.launch(peticion)
+                        }
+                        true
+                    }.getOrDefault(false)
+                    if (!lanzado) {
+                        alMostrarMensaje(textoErrorSelector)
                     }
                 }
             )
@@ -253,7 +260,15 @@ fun SelectorArchivoModal(
                     titulo = stringResource(R.string.opcion_audio_como_video),
                     descripcion = stringResource(R.string.opcion_audio_como_video_desc),
                     etiquetaPrueba = "opcion_audio_como_video",
-                    alPulsar = { lanzadorAudioComoVideo.launch("audio/*") }
+                    alPulsar = {
+                        val lanzado = runCatching {
+                            lanzadorAudioComoVideo.launch("audio/*")
+                            true
+                        }.getOrDefault(false)
+                        if (!lanzado) {
+                            alMostrarMensaje(textoErrorSelector)
+                        }
+                    }
                 )
             }
 

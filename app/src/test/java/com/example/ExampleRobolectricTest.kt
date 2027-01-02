@@ -473,4 +473,16 @@ class ExampleRobolectricTest {
         assertEquals(com.example.vista.TipoFigura.RECTANGULO, etiqueta.figuras[0].tipo)
         assertTrue(etiqueta.figuras[0].relleno)
     }
+
+    @Test
+    fun resolucionAudioVideoAlineadaYTextoNotificacionesConciso() {
+        assertEquals(0, com.example.vista.ANCHO_AUDIO_VIDEO % 16)
+        assertEquals(0, com.example.vista.ALTO_AUDIO_VIDEO % 16)
+        assertEquals(30, com.example.vista.FPS_AUDIO_VIDEO)
+
+        val contexto = ApplicationProvider.getApplicationContext<Context>()
+        val descNotif = contexto.getString(R.string.ajustes_notif_desc)
+        assertTrue(descNotif.contains("15 min"))
+        assertTrue(descNotif.length < 70)
+    }
 }

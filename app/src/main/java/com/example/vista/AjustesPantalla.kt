@@ -227,21 +227,16 @@ fun AjustesPantalla(
                     titulo = stringResource(R.string.ajustes_seccion_notificaciones)
                 ) {
                     Text(
-                        text = stringResource(R.string.ajustes_notif_solo_fondo),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
                         text = stringResource(R.string.ajustes_notif_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = stringResource(
                             if (bateriaExcluida) R.string.ajustes_bateria_estado_ok
                             else R.string.ajustes_bateria_estado_restringida
                         ),
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedButton(

@@ -8,18 +8,21 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas as ComposeCanvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -68,14 +72,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.example.R
@@ -196,7 +199,7 @@ private fun dibujarBitmapRecortadoEnCelda(
 ) {
     val celdaW = celda.width()
     val celdaH = celda.height()
-    if (celdaW <= 1f || celdaH <= 1f || bitmap.width <= 0 || bitmap.height <= 0) return
+    if (celdaW <= 1f || celdaH <= 1f || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return
 
     val escala = max(celdaW / bitmap.width.toFloat(), celdaH / bitmap.height.toFloat())
     val drawW = bitmap.width * escala
@@ -273,10 +276,18 @@ fun CollagePantalla(
     alMostrarError: (String) -> Unit
 ) {
     val contexto = LocalContext.current
+    val densidad = LocalDensity.current
     val alcance = rememberCoroutineScope()
     val errorGuardar = stringResource(R.string.editor_error_guardar)
+    val errorCargar = stringResource(R.string.collage_error_cargar)
+    val errorAbrirSelector = stringResource(R.string.selector_error_abrir)
 
-    var uris by remember(urisIniciales) { mutableStateOf(urisIniciales.take(4)) }
+    var uris by remember { mutableStateOf(urisIniciales.take(4)) }
+    LaunchedEffect(urisIniciales) {
+        if (urisIniciales.isNotEmpty() && uris.isEmpty()) {
+            uris = urisIniciales.take(4)
+        }
+    }
     var bitmaps by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
     var cargandoFotos by remember { mutableStateOf(false) }
     var exportando by remember { mutableStateOf(false) }
@@ -289,11 +300,46 @@ fun CollagePantalla(
 
     val colorFondoArgb = COLORES_FONDO_COLLAGE[indiceColorFondo]
 
-    val lanzadorFotos = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4)
+    val contratoPicker = remember {
+        val maxSeguro = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { MediaStore.getPickImagesMaxLimit().coerceAtLeast(2) }.getOrDefault(4)
+        } else {
+            4
+        }
+        ActivityResultContracts.PickMultipleVisualMedia(maxItems = minOf(4, maxSeguro))
+    }
+
+    val lanzadorRespaldo = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
     ) { seleccion ->
         if (seleccion.isNotEmpty()) {
             uris = seleccion.take(4)
+        }
+    }
+
+    val lanzadorFotos = rememberLauncherForActivityResult(
+        contract = contratoPicker
+    ) { seleccion ->
+        if (seleccion.isNotEmpty()) {
+            uris = seleccion.take(4)
+        }
+    }
+
+    val abrirSelectorFotos: () -> Unit = {
+        val abierto = runCatching {
+            lanzadorFotos.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+            true
+        }.getOrDefault(false)
+        if (!abierto) {
+            val respaldoOk = runCatching {
+                lanzadorRespaldo.launch("image/*")
+                true
+            }.getOrDefault(false)
+            if (!respaldoOk) {
+                alMostrarError(errorAbrirSelector)
+            }
         }
     }
 
@@ -305,11 +351,16 @@ fun CollagePantalla(
         cargandoFotos = true
         val cargados = withContext(Dispatchers.IO) {
             uris.mapNotNull { uri ->
-                MotorEditorImagen.cargarBitmapEscalado(contexto, uri, tamMax = 900)
-            }
+                runCatching {
+                    MotorEditorImagen.cargarBitmapEscalado(contexto, uri, tamMax = 720)
+                }.getOrNull()
+            }.filter { !it.isRecycled && it.width > 0 && it.height > 0 }
         }
         bitmaps = cargados
         cargandoFotos = false
+        if (cargados.size < 2) {
+            alMostrarError(errorCargar)
+        }
     }
 
     val ejecutarExportacion: (Boolean) -> Unit = { irAlEditor ->
@@ -460,11 +511,7 @@ fun CollagePantalla(
                             )
                             Spacer(modifier = Modifier.height(18.dp))
                             Button(
-                                onClick = {
-                                    lanzadorFotos.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
+                                onClick = abrirSelectorFotos,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .height(48.dp)
@@ -475,42 +522,46 @@ fun CollagePantalla(
                         }
                     }
                 } else {
-                    val pincelCanvas = remember {
-                        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                    }
-                    Box(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(1f)
                             .clip(RoundedCornerShape(16.dp))
+                            .background(Color(colorFondoArgb))
                             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
                     ) {
-                        ComposeCanvas(modifier = Modifier.fillMaxSize()) {
-                            drawRect(color = Color(colorFondoArgb))
-                            val celdas = calcularCeldasCollage(
+                        val ladoPx = with(densidad) { maxWidth.toPx() }.coerceAtLeast(1f)
+                        val celdas = remember(bitmaps.size, diseno, ladoPx, separacionNorm) {
+                            calcularCeldasCollage(
                                 cantidad = bitmaps.size,
                                 diseno = diseno,
-                                ancho = size.width,
-                                alto = size.height,
-                                separacionPx = separacionNorm * size.width
+                                ancho = ladoPx,
+                                alto = ladoPx,
+                                separacionPx = separacionNorm * ladoPx
                             )
-                            val radioPx = esquinasNorm * size.width
-                            drawIntoCanvas { canvas ->
-                                val nativo = canvas.nativeCanvas
-                                celdas.forEachIndexed { idx, rect ->
-                                    val bmp = bitmaps.getOrNull(idx) ?: return@forEachIndexed
-                                    dibujarBitmapRecortadoEnCelda(nativo, bmp, rect, radioPx, pincelCanvas)
-                                }
-                            }
+                        }
+                        val radioDp = with(densidad) { (esquinasNorm * ladoPx).toDp() }
+                        val imagenesCompose = remember(bitmaps) {
+                            bitmaps.filter { !it.isRecycled }.map { it.asImageBitmap() }
+                        }
+                        celdas.forEachIndexed { idx, rect ->
+                            val img = imagenesCompose.getOrNull(idx) ?: return@forEachIndexed
+                            val wDp = with(densidad) { rect.width().coerceAtLeast(1f).toDp() }
+                            val hDp = with(densidad) { rect.height().coerceAtLeast(1f).toDp() }
+                            Image(
+                                bitmap = img,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
+                                    .size(width = wDp, height = hDp)
+                                    .clip(RoundedCornerShape(radioDp))
+                            )
                         }
                     }
 
                     OutlinedButton(
-                        onClick = {
-                            lanzadorFotos.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
+                        onClick = abrirSelectorFotos,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier
